@@ -1,0 +1,33 @@
+[Script Info]
+Title: BOKIN karaoke demo
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Song,Noto Sans,113,&H0057D9FF,&H00FDFBFF,&H001E110C,&H970D0805,-1,0,0,0,100,100,0,0,1,5,3,5,0,0,0,1
+Style: Cue,Noto Sans,50,&H007ADFFF,&H00FFFFFF,&H0022140B,&H9613100B,-1,0,0,0,100,100,1,0,1,2,1,5,0,0,0,1
+Style: Title,Noto Serif,138,&H00E5F5FF,&H00FFFFFF,&H63372817,&H7029211A,0,-1,0,0,100,100,0,0,1,1.5,4,5,0,0,0,1
+Style: Label,Noto Sans,37,&H00C8EDFF,&H00FFFFFF,&H62312114,&H9320140A,-1,0,0,0,100,100,5,0,1,1.2,1.2,5,0,0,0,1
+Style: Brand,Noto Sans,34,&H19E3F6FF,&H00FFFFFF,&H89332316,&H9920140A,-1,0,0,0,100,100,5,0,1,1,1,5,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:32.00,Brand,,0,0,0,,{\pos(106,78)\an4\fad(180,340)}BOKIN  {\c&H91D9FF&\fs26\fsp3}KARAOKE
+Dialogue: 0,0:00:00.00,0:00:03.20,Title,,0,0,0,,{\pos(940,411)\fad(260,480)}Bến đò trăng
+Dialogue: 0,0:00:00.00,0:00:03.06,Label,,0,0,0,,{\pos(940,526)\fad(260,450)}BOLERO    •    LA THỨ
+Dialogue: 0,0:00:14.50,0:00:16.88,Label,,0,0,0,,{\pos(960,819)\fad(270,300)}NHẠC DẠO
+Dialogue: 0,0:00:00.60,0:00:01.40,Cue,,0,0,0,,{\pos(803,672)}{\c&H6CDFFF&}●  {\c&H6CDFFF&}●  {\c&H6CDFFF&}●
+Dialogue: 0,0:00:01.40,0:00:02.20,Cue,,0,0,0,,{\pos(803,672)}{\c&H736355&}●  {\c&H6CDFFF&}●  {\c&H6CDFFF&}●
+Dialogue: 0,0:00:02.20,0:00:03.00,Cue,,0,0,0,,{\pos(803,672)}{\c&H736355&}●  {\c&H736355&}●  {\c&H6CDFFF&}●
+Dialogue: 0,0:00:16.60,0:00:17.40,Cue,,0,0,0,,{\pos(803,672)}{\c&H6CDFFF&}●  {\c&H6CDFFF&}●  {\c&H6CDFFF&}●
+Dialogue: 0,0:00:17.40,0:00:18.20,Cue,,0,0,0,,{\pos(803,672)}{\c&H736355&}●  {\c&H6CDFFF&}●  {\c&H6CDFFF&}●
+Dialogue: 0,0:00:18.20,0:00:19.00,Cue,,0,0,0,,{\pos(803,672)}{\c&H736355&}●  {\c&H736355&}●  {\c&H6CDFFF&}●
+Dialogue: 1,0:00:01.20,0:00:08.52,Song,,0,0,0,,{\pos(803,775)\q2\fad(120,150)}{\k180}\h{\kf49}Trăng{\k5}\h{\kf49}vừa{\k3}\h{\kf94}lên{\k46}\h{\kf35}bên{\k3}\h{\kf52}bến{\k4}\h{\kf133}cũ{\k0}\h
+Dialogue: 1,0:00:05.72,0:00:14.50,Song,,0,0,0,,{\pos(1117,900)\q2\fad(120,150)}{\k228}\h{\kf40}Con{\k1}\h{\kf86}đò{\k32}\h{\kf55}khẽ{\k4}\h{\kf48}chạm{\k1}\h{\kf49}vào{\k4}\h{\kf282}đêm{\k0}\h
+Dialogue: 1,0:00:17.10,0:00:24.54,Song,,0,0,0,,{\pos(803,775)\q2\fad(120,150)}{\k190}\h{\kf50}Ngoài{\k2}\h{\kf47}hiên{\k1}\h{\kf82}rơi{\k50}\h{\kf51}vài{\k1}\h{\kf54}chiếc{\k2}\h{\kf138}lá{\k0}\h
+Dialogue: 1,0:00:21.60,0:00:31.20,Song,,0,0,0,,{\pos(1117,900)\q2\fad(120,150)}{\k240}\h{\kf40}Mà{\k1}\h{\kf90}lòng{\k29}\h{\kf54}cứ{\k4}\h{\kf44}ngỡ{\k2}\h{\kf50}chân{\k6}\h{\kf330}em…{\k0}\h

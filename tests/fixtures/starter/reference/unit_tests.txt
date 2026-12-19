@@ -1,0 +1,18 @@
+test_absolute_rounding (test_demo.Fixture.test_absolute_rounding) ... ok
+test_gap_and_hold (test_demo.Fixture.test_gap_and_hold) ... ok
+test_grade_mixed_versions (test_demo.Fixture.test_grade_mixed_versions) ... ok
+test_grade_offset (test_demo.Fixture.test_grade_offset) ... ok
+test_grade_partial (test_demo.Fixture.test_grade_partial) ... ok
+test_invalid_duration (test_demo.Fixture.test_invalid_duration) ... ok
+test_nfc_and_no_input_mutation (test_demo.Fixture.test_nfc_and_no_input_mutation) ... ok
+test_overlap_across_slots (test_demo.Fixture.test_overlap_across_slots) ... ok
+test_overlapping_lines_same_slot (test_demo.Fixture.test_overlapping_lines_same_slot) ... ok
+test_repeated_lyric_unique_ids (test_demo.Fixture.test_repeated_lyric_unique_ids) ... ok
+test_two_slot_and_24_tokens (test_demo.Fixture.test_two_slot_and_24_tokens) ... ok
+test_unsafe_rejected (test_demo.Fixture.test_unsafe_rejected) ... ok
+test_wrong_count_in (test_demo.Fixture.test_wrong_count_in) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.003s
+
+OK

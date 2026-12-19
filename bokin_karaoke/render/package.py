@@ -1,0 +1,299 @@
+"""An export: one new folder per job, made beside its place as .tmp-..., renamed only when every file was checked.
+
+<out>/<song>_<arrangement>_<key>_t<timing revision>_<job>/
+    karaoke.mp4         background + lyrics + the approved backing only
+    hat_mau.mp4         the same pictures with the approved voiced mix (only if asked and there is one)
+    lyrics.ass          the exact subtitles burnt in
+    lyrics.lrc          by line, a lesser copy (no syllable lengths, no rests)
+    project.json        the snapshot the export was made from
+    qc.json             data checks, drawn-text checks, the riskiest stretches
+    render_manifest.json  inputs and their SHA-256, fonts, tools, commands, outputs and their checks, timings, peak memory
+    log/                FFmpeg logs
+
+An existing folder is never written into. A failed or cancelled job leaves no folder with that name (its .tmp folder is
+removed).
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from .. import __version__
+from ..core import model
+from ..core.ass import clock
+from ..core.layout import FONTS, derive, load_template
+from ..core.validate import check, errors, riskiest
+from ..importers.assets import AssetError, verify
+from ..media.probe import ffmpeg_info, sha256_file
+from .video import Inputs, RenderError, loop_seam, measure_text, remux_with_audio, render_karaoke, verify_mp4
+
+
+class ExportError(RuntimeError):
+    def __init__(self, message: str, qc: dict | None = None):
+        super().__init__(message)
+        self.qc = qc
+
+
+def code_version() -> dict:
+    root = Path(__file__).resolve().parents[2]
+    def git(*a):
+        try:
+            return subprocess.run(["git", *a], cwd=root, capture_output=True, text=True, timeout=10).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    return {"app": __version__, "commit": git("rev-parse", "HEAD") or None,
+            "dirty": bool(git("status", "--porcelain", "--untracked-files=no")), "python": sys.version.split()[0],
+            "platform": platform.platform()}
+
+
+def peak_rss_mb() -> float | None:
+    try:
+        import resource
+        r = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+        s = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        div = 1024 * 1024 if sys.platform == "darwin" else 1024
+        return round(max(r, s) / div, 1)
+    except (ImportError, OSError):
+        try:
+            import psutil  # type: ignore
+            return round(psutil.Process().memory_info().peak_wset / 2**20, 1)
+        except Exception:  # noqa: BLE001
+            return None
+
+
+def folder_name(p: dict, job_id: str) -> str:
+    song = p.get("song", {})
+    parts = [song.get("song_id") or p.get("project_id"), song.get("arrangement_id") or "ban",
+             p.get("key_label") or "tong", f"t{p.get('timing_revision', 0)}", job_id]
+    return "_".join(model.slug(str(x))[:48] for x in parts if x)
+
+
+def write_lrc(p: dict) -> str:
+    rows = [f"[ti:{p.get('title', '')}]", "[re:BOKIN Karaoke Studio]"]
+    for line in p["lines"]:
+        t0 = line["tokens"][0].get("start_ms")
+        if t0 is None:
+            continue
+        c = clock(t0)  # H:MM:SS.cc
+        h, m, s = c.split(":")
+        rows.append(f"[{int(h) * 60 + int(m):02d}:{s}]" + " ".join(t["text"] for t in line["tokens"]))
+    return "\n".join(rows) + "\n"
+
+
+def qc_report(p: dict, template: dict, job_dir: Path, *, official: bool, fonts_dir: Path | None = None) -> dict:
+    layout = derive(p, template, fonts_dir)
+    issues = check(p, official=official, template=template, layout=layout)
+    drawn = {}
+    try:
+        drawn = measure_text(p, template, job_dir / "measure", fonts_dir)
+    except Exception as e:  # noqa: BLE001
+        issues.append(_issue("warning", "measure", "project", f"chưa đo được chữ đã vẽ: {e}"))
+    for lid, d in drawn.items():
+        if d.get("empty"):
+            issues.append(_issue("error", "drawn", lid, "dòng không vẽ ra điểm ảnh nào (phông?)"))
+        elif not d["inside_safe"]:
+            lp = layout.lines[lid]
+            issues.append(_issue("error", "drawn", lid,
+                                 f"chữ vẽ ra ({d['x0']}–{d['x1']}, {d['y0']}–{d['y1']}) ra ngoài vùng an toàn {d['safe_box']}",
+                                 lp.show_ms))
+    shutil.rmtree(job_dir / "measure", ignore_errors=True)
+    errs = errors(issues)
+    return {"official": official, "ok": not errs, "errors": len(errs),
+            "warnings": sum(1 for i in issues if i.level == "warning"),
+            "riskiest": riskiest(issues), "issues": [i.as_dict() for i in issues], "drawn": drawn,
+            "layout": layout.as_dict()}
+
+
+def _issue(level, code, where, msg, at=None):
+    from ..core.validate import Issue
+    return Issue(level, code, where, msg, at)
+
+
+def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | None = None, with_guide: bool = False,
+           template_name: str | None = None, official: bool = True, fonts_dir: Path | None = None, crf: int = 18,
+           preset: str = "veryfast", on_progress=None, should_stop=None, log=print) -> dict:
+    t_all = time.time()
+    project_dir = Path(project_dir)
+    p = model.load(project_dir / "project.json")
+    job_id = job_id or time.strftime("%Y%m%d-%H%M%S")
+    template = load_template(template_name or p.get("template") or "moon-v1", [project_dir / "mau"])
+    out_root = Path(out_root or project_dir / "xuat")
+    final = out_root / folder_name(p, job_id)
+    if final.exists():
+        raise ExportError(f"đã có {final}: không ghi đè đầu ra")
+    out_root.mkdir(parents=True, exist_ok=True)
+    tmp = out_root / f".tmp-{final.name}"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir()
+    (tmp / "log").mkdir()
+    stage = {"t": time.time()}
+    timings = {}
+
+    def done(name):
+        timings[name] = round(time.time() - stage["t"], 2)
+        stage["t"] = time.time()
+
+    def prog(base, share):
+        return (lambda f: on_progress(base + share * f)) if on_progress else None
+
+    try:
+        log("1/5 kiểm dữ liệu và chữ vẽ ra…")
+        qc = qc_report(p, template, tmp, official=official, fonts_dir=fonts_dir)
+        done("qc")
+        if not qc["ok"]:
+            (tmp / "qc.json").write_text(json.dumps(qc, ensure_ascii=False, indent=1), encoding="utf-8")
+            shutil.copyfile(tmp / "qc.json", project_dir / "qc-loi-gan-nhat.json")
+            first = [i for i in qc["issues"] if i["level"] == "error"][:8]
+            raise ExportError("chưa xuất được, còn lỗi:\n" + "\n".join(f"- {i['where']}: {i['message']}" for i in first), qc)
+        log("2/5 kiểm tệp nguồn (mã băm)…")
+        try:
+            backing = verify(p, "backing", project_dir)
+            bg = verify(p, "background", project_dir)
+            logo = verify(p, "logo", project_dir)
+            mix = verify(p, "mix", project_dir) if with_guide else None
+        except AssetError as e:
+            raise ExportError(str(e)) from None
+        if backing is None:
+            raise ExportError("chưa chọn nhạc đệm xuất")
+        if with_guide and mix is None:
+            raise ExportError("chưa có bản có giọng đã duyệt để làm hat_mau.mp4")
+        a = p["assets"]["backing"]
+        if a.get("duration_ms") and abs(int(round(a.get("duration_ms_exact") or a["duration_ms"])) - p["duration_ms"]) > 1:
+            raise ExportError(f"thời lượng dự án {p['duration_ms']} ms khác nhạc đệm {a['duration_ms']} ms")
+        if a.get("approved") is False:
+            qc["issues"].append(_issue("warning", "asset", "backing", "nhạc đệm chưa được đánh dấu là bản đã duyệt").as_dict())
+        seam = loop_seam(bg) if bg is not None else None
+        if seam and seam["jump"] and seam["duration_ms"] < p["duration_ms"]:
+            qc["issues"].append(_issue("warning", "background", "background",
+                                       f"video nền lặp có điểm nối giật (khác {seam['mean_abs_diff']}): xem chỗ nối").as_dict())
+        done("assets")
+        log("3/5 dựng karaoke.mp4…")
+        snap = copy.deepcopy(p)
+        (tmp / "project.json").write_text(model.dumps(snap), encoding="utf-8")
+        res = render_karaoke(snap, Inputs(backing, bg, logo), tmp / "karaoke.mp4", tmp, template, fonts_dir=fonts_dir,
+                             crf=crf, preset=preset, on_progress=prog(0.05, 0.75), should_stop=should_stop)
+        done("render_karaoke")
+        if res.missing_glyphs:
+            raise ExportError("libass báo thiếu chữ trong phông: " + ", ".join(res.missing_glyphs))
+        log("4/5 kiểm karaoke.mp4 (luồng, khung hình, giải mã toàn bộ, đồng bộ tiếng với WAV)…")
+        others = {}
+        if p["assets"].get("mix"):
+            try:
+                m2 = verify(p, "mix", project_dir)
+                if m2 is not None and sha256_file(m2) != p["assets"]["backing"].get("sha256"):
+                    others["mix"] = m2
+            except AssetError:
+                pass
+        v1 = verify_mp4(tmp / "karaoke.mp4", p["duration_ms"], audio_ref=backing, others=others)
+        done("verify_karaoke")
+        if not v1["ok"]:
+            raise ExportError("karaoke.mp4 không đạt kiểm tra: " + "; ".join(v1["problems"]))
+        outputs = {"karaoke.mp4": {"checks": v1}}
+        commands = {"karaoke.mp4": res.command}
+        if with_guide and mix is not None:
+            log("4b/5 dựng hat_mau.mp4 (cùng hình, tiếng là bản có giọng đã duyệt)…")
+            sync = (p.get("sync") or {}).get("mix")
+            c = (sync or {}).get("check") or {}
+            same = sync and c.get("other_sha256") == p["assets"]["mix"].get("sha256") and \
+                c.get("ref_sha256") == p["assets"]["backing"].get("sha256")
+            if not same:
+                from ..importers.assets import check_sync
+                sync = check_sync(snap, project_dir, roles=("mix",)).get("mix")
+                c = sync["check"] if sync else {}
+            if not sync or not c.get("ok"):
+                raise ExportError("bản có giọng chưa khớp nhạc đệm (khác phiên bản hoặc khác gốc thời gian): "
+                                  + (c.get("message") or "chưa kiểm được") + "; không dựng bản hát mẫu")
+            off = int(sync.get("offset_ms") or 0)
+            cmd = remux_with_audio(tmp / "karaoke.mp4", mix, tmp / "hat_mau.mp4", p["duration_ms"], off)
+            v2 = verify_mp4(tmp / "hat_mau.mp4", p["duration_ms"], audio_ref=mix, ref_offset_ms=off,
+                            others={"backing": backing})
+            done("hat_mau")
+            if not v2["ok"]:
+                raise ExportError("hat_mau.mp4 không đạt kiểm tra: " + "; ".join(v2["problems"]))
+            outputs["hat_mau.mp4"] = {"checks": v2, "notice": "Bản HÁT MẪU: tiếng là bản có giọng đã duyệt"}
+            commands["hat_mau.mp4"] = cmd
+        log("5/5 ghi báo cáo…")
+        (tmp / "lyrics.lrc").write_text(write_lrc(snap), encoding="utf-8")
+        (tmp / "qc.json").write_text(json.dumps(qc, ensure_ascii=False, indent=1), encoding="utf-8")
+        for f in tmp.glob("*.ffmpeg.log"):
+            f.replace(tmp / "log" / f.name)
+        shutil.rmtree(tmp / "fonts", ignore_errors=True)
+        inputs = {}
+        for role in ("backing", "background", "logo", *(["mix"] if with_guide else [])):
+            rec = p["assets"].get(role)
+            if rec:
+                inputs[role] = {k: rec.get(k) for k in ("name", "sha256", "bytes", "duration_ms", "kind", "origin", "pcm")
+                                if rec.get(k) is not None}
+        for name in list(outputs):
+            outputs[name]["sha256"] = sha256_file(tmp / name)
+            outputs[name]["bytes"] = (tmp / name).stat().st_size
+        for name in ("lyrics.ass", "lyrics.lrc", "project.json", "qc.json"):
+            outputs[name] = {"sha256": sha256_file(tmp / name)}
+        manifest = {
+            "schema": 1, "kind": "bokin-karaoke-export", "job_id": job_id, "folder": final.name,
+            "made_at": model.now_iso(), "official": official,
+            "project": {"project_id": p["project_id"], "revision": p["revision"], "timing_revision": p.get("timing_revision"),
+                        "title": p.get("title"), "key_label": p.get("key_label"), "song": p.get("song"),
+                        "duration_ms": p["duration_ms"]},
+            "template": {"id": template["id"], "name": template.get("name")},
+            "inputs": inputs, "fonts_sha256": res.checks.get("fonts_sha256"), "fonts_used": res.fonts_used,
+            "background": res.checks.get("background"), "background_loop_seam": seam,
+            "tools": {"ffmpeg": ffmpeg_info(), "code": code_version()},
+            "commands": commands, "outputs": outputs, "seconds": {**timings, "total": round(time.time() - t_all, 2)},
+            "peak_rss_mb": peak_rss_mb(),
+            "note": "Mã băm MP4 có thể khác giữa các máy (bản FFmpeg/libass khác); so nội dung bằng các kiểm tra trong outputs.",
+        }
+        (tmp / "render_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+        if final.exists():
+            raise ExportError(f"đã có {final}: không ghi đè đầu ra")
+        os.replace(tmp, final)
+        log(f"xong: {final}")
+        if on_progress:
+            on_progress(1.0)
+        return {"folder": str(final), "manifest": manifest, "qc": {k: qc[k] for k in ("ok", "errors", "warnings", "riskiest")}}
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+
+def preview(project_dir: Path, start_ms: int, end_ms: int, *, job_id: str | None = None, template_name: str | None = None,
+            fonts_dir: Path | None = None, on_progress=None, should_stop=None, out_dir: Path | None = None) -> dict:
+    """A 10-20 s clip with the same ASS compiler, fonts and filters as the final file (lines not timed yet are left out),
+    labelled with the revision it shows."""
+    project_dir = Path(project_dir)
+    p = model.load(project_dir / "project.json")
+    template = load_template(template_name or p.get("template") or "moon-v1", [project_dir / "mau"])
+    start_ms = max(0, int(start_ms))
+    end_ms = min(int(end_ms), p["duration_ms"])
+    if end_ms - start_ms < 1000:
+        raise ExportError("đoạn xem thử quá ngắn")
+    job_id = job_id or time.strftime("%Y%m%d-%H%M%S")
+    out_dir = Path(out_dir or project_dir / "xem-thu")
+    work = out_dir / f".tmp-{job_id}"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    try:
+        backing = verify(p, "backing", project_dir)
+        bg = verify(p, "background", project_dir)
+        logo = verify(p, "logo", project_dir)
+        name = f"xem-thu_r{p['revision']}_{start_ms // 1000:04d}-{end_ms // 1000:04d}_{template['id']}_{job_id}.mp4"
+        label = f"XEM THỬ · bản {p['revision']} · căn {p.get('timing_revision')} · {template['id']}"
+        res = render_karaoke(p, Inputs(backing, bg, logo), work / name, work, template, fonts_dir=fonts_dir,
+                             clip=(start_ms, end_ms), label=label, crf=20, on_progress=on_progress, should_stop=should_stop,
+                             skip_untimed=True)
+        checks = verify_mp4(work / name, end_ms - start_ms, audio_ref=backing, ref_start_ms=start_ms)
+        os.replace(work / name, out_dir / name)
+        return {"file": str(out_dir / name), "name": name, "revision": p["revision"],
+                "timing_revision": p.get("timing_revision"), "start_ms": start_ms, "end_ms": end_ms, "checks": checks,
+                "seconds": res.seconds, "missing_glyphs": res.missing_glyphs}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

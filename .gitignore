@@ -1,0 +1,13 @@
+# local environment and outputs
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+runs/
+xuat/
+xem-thu/
+*.tmp
+# the planning document of the owner stays out of this (public) repository
+tests/fixtures/starter/BOKIN_Karaoke_Giao_viec_Claude.md
+# 8.8 MB reference video: rebuilt by `python karaoke_demo.py` in the starter kit; its hash is in SHA256SUMS.txt
+tests/fixtures/starter/reference/demo.mp4

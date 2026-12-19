@@ -1,0 +1,34 @@
+{
+  "gold_n": 24,
+  "matched_n": 24,
+  "coverage": 1.0,
+  "onset": {
+    "n": 24,
+    "p50_abs_ms": 200.0,
+    "p90_abs_ms": 200,
+    "worst_abs_ms": 200,
+    "median_signed_ms": 200.0
+  },
+  "offset": {
+    "n": 24,
+    "p50_abs_ms": 200.0,
+    "p90_abs_ms": 200,
+    "worst_abs_ms": 200,
+    "median_signed_ms": 200.0
+  },
+  "held_offset": {
+    "n": 2,
+    "p50_abs_ms": 200.0,
+    "p90_abs_ms": 200,
+    "worst_abs_ms": 200,
+    "median_signed_ms": 200.0
+  },
+  "mean_iou_all_gold": 0.51118,
+  "onset_within_150ms_all_gold": 0.0,
+  "missing_ids": [],
+  "extra_ids": [],
+  "text_mismatch_ids": [],
+  "invalid_ids": [],
+  "overlap_ids": [],
+  "same_relative_order": true
+}

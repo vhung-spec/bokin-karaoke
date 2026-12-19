@@ -1,0 +1,1 @@
+﻿song_id,arrangement_id,backing_sha256,segment_id,method,model_revision,duration_s,gold_n,matched_n,coverage,onset_p50_abs_ms,onset_p90_abs_ms,onset_signed_ms,offset_p90_abs_ms,held_n,held_p90_abs_ms,mean_iou_all_gold,wrong_repeat_n,edit_count,operator_minutes,machine_wait_minutes,peak_rss_mb,human_review,note

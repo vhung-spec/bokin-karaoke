@@ -1,0 +1,169 @@
+"""Making a karaoke project from files: the backing (required to export), lyrics, times, guide voice, mix, background, beats.
+
+What each kind of input allows (plan step 1):
+- backing + approved times + lyrics: check lengths and versions, export right away;
+- backing + voice or voiced mix of the same take + lyrics: time by imported times, by hand, or (later) a model;
+- backing + lyrics only: tap by ear, or import LRC/ASS, or add a sung take. Times are never "found" in a backing without voice;
+- times of another take: imported as hints, every token marked not trusted.
+A draft can be saved with anything missing.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ..core import model
+from ..core.clock import ClockMap
+from ..core.store import ProjectStore
+from ..core.text import nfc
+from . import timing as tm
+from .assets import check_sync, register
+from .bokin_release import read_release, song_fields
+
+
+class CreateError(ValueError):
+    pass
+
+
+def read_text_file(path: Path) -> str:
+    b = Path(path).read_bytes()
+    try:
+        s = b.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise CreateError(f"{Path(path).name} không phải UTF-8 (byte {e.start}): lưu lại tệp lời dạng UTF-8") from None
+    return nfc(s)
+
+
+def clock_from(offset_ms: int = 0, anchors: list[tuple[int, int]] | None = None,
+               changes: list[tuple[int, int]] | None = None) -> ClockMap:
+    if anchors and changes:
+        raise ValueError("dùng điểm neo hoặc đoạn chèn/cắt, không dùng cả hai")
+    if anchors:
+        return ClockMap.anchors(anchors)
+    if changes:
+        return ClockMap.edits(changes, int(offset_ms))
+    return ClockMap.offset(int(offset_ms))
+
+
+def import_timing(p: dict, path: Path, *, offset_ms: int = 0, anchors=None, trust: str = "take",
+                  only_ids: set[str] | None = None, changes=None) -> dict:
+    kind, words, unit, notes = tm.read_any(path, p.get("duration_ms"))
+    cm = clock_from(offset_ms, anchors, changes)
+    pl = tm.plan(p, words, kind=kind, clock=cm, file=Path(path), unit=unit, notes=notes, trust=trust)
+    rec = tm.apply(p, pl, only_ids=only_ids)
+    if kind == "project":
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        firsts = {line["tokens"][0]["start_ms"]: line["id"] for line in p["lines"] if line["tokens"] and
+                  line["tokens"][0].get("start_ms") is not None}
+        copied = 0
+        for c in data.get("countins", []):
+            ticks = [cm.map_point(x) for x in c.get("ticks_ms", [])]
+            entry = cm.map_point(c.get("entry_ms"))
+            if entry in firsts and None not in ticks and len(ticks) == 3:
+                p["countins"] = [x for x in p.get("countins", []) if x.get("line_id") != firsts[entry]]
+                p["countins"].append({"id": c["id"], "line_id": firsts[entry], "ticks_ms": ticks, "entry_ms": entry,
+                                      "enabled": True})
+                copied += 1
+        if copied:
+            rec["notes"].append(f"chép {copied} chấm báo vào từ dự án nguồn")
+    return {**pl.summary(), "batch": rec["id"], "changed": rec["changed"], "skipped_locked": rec["skipped_locked"]}
+
+
+def create_project(folder: Path, *, title: str, backing: Path | None = None, lyrics: Path | str | None = None,
+                   timing: Path | None = None, vocal: Path | None = None, mix: Path | None = None,
+                   background: Path | None = None, logo: Path | None = None, beats: Path | None = None,
+                   key_label: str = "", genre_label: str = "BOLERO", template: str = "moon-v1", offset_ms: int = 0,
+                   anchors=None, trust: str = "take", release: Path | None = None, project_id: str | None = None,
+                   backing_approved: bool | None = None, changes=None) -> tuple[dict, dict]:
+    folder = Path(folder)
+    report: dict = {"warnings": [], "notes": []}
+    p = model.new_project(title, project_id=project_id, key_label=key_label, template=template)
+    p["genre_label"] = genre_label
+    if release:
+        info = read_release(release)
+        report["release"] = {k: info[k] for k in ("project_id", "release_id", "state", "title", "notes", "problems",
+                                                  "exceptions")}
+        report["warnings"] += info["problems"] + info["notes"]
+        p["song"].update(song_fields(info))
+        roles = info["roles"]
+        sha = {a["path"]: a["sha256"] for a in info["assets"]}
+        backing = backing or (Path(roles["backing"]) if roles.get("backing") else None)
+        mix = mix or (Path(roles["mix"]) if roles.get("mix") else None)
+        vocal = vocal or (Path(roles["vocal_guide"]) if roles.get("vocal_guide") else None)
+        beats = beats or (Path(roles["beats"]) if roles.get("beats") else None)
+        if backing_approved is None and info.get("state") == "approved" and roles.get("backing"):
+            backing_approved = True
+    else:
+        sha = {}
+    for role, path in (("backing", backing), ("vocal_guide", vocal), ("mix", mix), ("background", background),
+                       ("logo", logo)):
+        if path:
+            extra = {"origin_release": str(release)} if release and str(path) in sha else None
+            rec, w = register(p, role, Path(path), folder, origin="bokin-release" if extra else "file", extra=extra,
+                              expect_sha256=sha.get(str(path)))
+            if role == "backing" and backing_approved is not None:
+                rec["approved"] = bool(backing_approved)
+            report["warnings"] += w
+    if not backing:
+        report["warnings"].append("chưa có nhạc đệm xuất: lưu nháp được, chưa xuất được")
+    if p["assets"].get("mix") and p["assets"].get("backing"):
+        db, dm = p["assets"]["backing"].get("duration_ms"), p["assets"]["mix"].get("duration_ms")
+        if db and dm and abs(db - dm) > 50:
+            report["warnings"].append(f"bản có giọng dài {dm} ms, nhạc đệm {db} ms: kiểm hai bản cùng gốc thời gian")
+    for role, rec in check_sync(p, folder).items():
+        c = rec["check"]
+        names = {"mix": "bản có giọng", "vocal_guide": "giọng tham chiếu", "backing": "nhạc đệm"}
+        what = f"{names[role]} so với {names[rec['against']]}"
+        if c["ok"]:
+            report["notes"].append(f"{what}: {c['message']}")
+        else:
+            report["warnings"].append(f"{what}: {c['message']}")
+    if lyrics is not None:
+        raw = read_text_file(Path(lyrics)) if isinstance(lyrics, Path) or (isinstance(lyrics, str) and Path(lyrics).is_file()) \
+            else nfc(str(lyrics))
+        report["notes"] += model.set_lyrics(p, raw)
+        report["lines"] = len(p["lines"])
+        report["tokens"] = sum(len(x["tokens"]) for x in p["lines"])
+        flagged = sum(1 for _, t in model.all_tokens(p) if t["review_reasons"])
+        if flagged:
+            report["notes"].append(f"{flagged} tiếng cần ghi cách đọc hoặc kiểm (số, viết tắt, tên riêng, trong ngoặc)")
+    if timing:
+        if not p["lines"]:
+            raise CreateError("cần lời chuẩn trước khi nhập mốc (mốc được gắn vào lời đã duyệt, không thay lời)")
+        report["timing"] = import_timing(p, Path(timing), offset_ms=offset_ms, anchors=anchors, trust=trust,
+                                         changes=changes)
+    if beats:
+        b, kind = tm.read_beats(Path(beats))
+        cm = clock_from(offset_ms, anchors)
+        mapped = [x for x in (cm.map_point(v) for v in b) if x is not None and 0 <= x <= (p.get("duration_ms") or 10**9)]
+        p["beats_ms"] = mapped
+        p["beats_source"] = {"kind": kind, "file": Path(beats).name, "clock": cm.as_dict()}
+        report["beats"] = len(mapped)
+    store = ProjectStore(folder)
+    p = store.create(p)
+    return p, report
+
+
+def project_from_json(folder: Path, source: Path, *, title: str | None = None) -> tuple[dict, dict]:
+    """A whole project JSON (the starter kit's demo.json, or another export's project.json) as a new project: its lines,
+    show/hide and count-ins kept; its asset paths taken relative to the JSON's folder (or its parent) and registered."""
+    source = Path(source)
+    data = model.load(source)
+    report = {"warnings": [], "notes": []}
+    p = model.migrate(data)
+    if title:
+        p["title"] = nfc(title)
+    assets, p["assets"] = p.get("assets", {}), {}
+    for role, rec in assets.items():
+        rel = rec.get("path") if isinstance(rec, dict) else rec
+        cands = [source.parent / rel, source.parent.parent / rel, Path(rel)]
+        f = next((c for c in cands if c.is_file()), None)
+        if f is None:
+            report["warnings"].append(f"không thấy tệp {rel} ({role})")
+            continue
+        _, w = register(p, role, f, folder)
+        report["warnings"] += w
+    p["revision"] = 0
+    p = ProjectStore(folder).create(p)
+    return p, report

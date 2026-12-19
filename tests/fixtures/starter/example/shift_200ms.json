@@ -1,0 +1,266 @@
+{
+  "schema_version": 1,
+  "project_id": "ben-do-trang-demo",
+  "revision": 1,
+  "title": "Bến đò trăng",
+  "key_label": "La thứ",
+  "duration_ms": 32000,
+  "timebase": "backing_ms",
+  "template": "moon-v1",
+  "assets": {
+    "backing": "media/dem.wav",
+    "background": "media/nen.mp4"
+  },
+  "lines": [
+    {
+      "id": "L01",
+      "slot": 0,
+      "role": "solo",
+      "show_ms": 1200,
+      "hide_ms": 8720,
+      "tokens": [
+        {
+          "id": "L01T01",
+          "text": "Trăng",
+          "start_ms": 3200,
+          "end_ms": 3690,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L01T02",
+          "text": "vừa",
+          "start_ms": 3740,
+          "end_ms": 4230,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L01T03",
+          "text": "lên",
+          "start_ms": 4260,
+          "end_ms": 5200,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L01T04",
+          "text": "bên",
+          "start_ms": 5660,
+          "end_ms": 6010,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L01T05",
+          "text": "bến",
+          "start_ms": 6040,
+          "end_ms": 6560,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L01T06",
+          "text": "cũ",
+          "start_ms": 6600,
+          "end_ms": 7930,
+          "source": "import",
+          "locked": false
+        }
+      ]
+    },
+    {
+      "id": "L02",
+      "slot": 1,
+      "role": "solo",
+      "show_ms": 5720,
+      "hide_ms": 14700,
+      "tokens": [
+        {
+          "id": "L02T01",
+          "text": "Con",
+          "start_ms": 8200,
+          "end_ms": 8600,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L02T02",
+          "text": "đò",
+          "start_ms": 8610,
+          "end_ms": 9470,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L02T03",
+          "text": "khẽ",
+          "start_ms": 9790,
+          "end_ms": 10340,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L02T04",
+          "text": "chạm",
+          "start_ms": 10380,
+          "end_ms": 10860,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L02T05",
+          "text": "vào",
+          "start_ms": 10870,
+          "end_ms": 11360,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L02T06",
+          "text": "đêm",
+          "start_ms": 11400,
+          "end_ms": 14220,
+          "source": "import",
+          "locked": false
+        }
+      ]
+    },
+    {
+      "id": "L03",
+      "slot": 0,
+      "role": "solo",
+      "show_ms": 17100,
+      "hide_ms": 24740,
+      "tokens": [
+        {
+          "id": "L03T01",
+          "text": "Ngoài",
+          "start_ms": 19200,
+          "end_ms": 19700,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L03T02",
+          "text": "hiên",
+          "start_ms": 19720,
+          "end_ms": 20190,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L03T03",
+          "text": "rơi",
+          "start_ms": 20200,
+          "end_ms": 21020,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L03T04",
+          "text": "vài",
+          "start_ms": 21520,
+          "end_ms": 22030,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L03T05",
+          "text": "chiếc",
+          "start_ms": 22040,
+          "end_ms": 22580,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L03T06",
+          "text": "lá",
+          "start_ms": 22600,
+          "end_ms": 23980,
+          "source": "import",
+          "locked": false
+        }
+      ]
+    },
+    {
+      "id": "L04",
+      "slot": 1,
+      "role": "solo",
+      "show_ms": 21600,
+      "hide_ms": 31400,
+      "tokens": [
+        {
+          "id": "L04T01",
+          "text": "Mà",
+          "start_ms": 24200,
+          "end_ms": 24600,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L04T02",
+          "text": "lòng",
+          "start_ms": 24610,
+          "end_ms": 25510,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L04T03",
+          "text": "cứ",
+          "start_ms": 25800,
+          "end_ms": 26340,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L04T04",
+          "text": "ngỡ",
+          "start_ms": 26380,
+          "end_ms": 26820,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L04T05",
+          "text": "chân",
+          "start_ms": 26840,
+          "end_ms": 27340,
+          "source": "import",
+          "locked": false
+        },
+        {
+          "id": "L04T06",
+          "text": "em…",
+          "start_ms": 27400,
+          "end_ms": 30700,
+          "source": "import",
+          "locked": false
+        }
+      ]
+    }
+  ],
+  "countins": [
+    {
+      "id": "c1",
+      "slot": 0,
+      "ticks_ms": [
+        800,
+        1600,
+        2400
+      ],
+      "entry_ms": 3200
+    },
+    {
+      "id": "c2",
+      "slot": 0,
+      "ticks_ms": [
+        16800,
+        17600,
+        18400
+      ],
+      "entry_ms": 19200
+    }
+  ]
+}

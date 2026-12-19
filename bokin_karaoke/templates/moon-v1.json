@@ -1,0 +1,28 @@
+{
+ "id": "moon-v1",
+ "name": "Bến đò trăng (vàng trên trắng ngà)",
+ "note": "Bố cục và màu của bộ mẫu: hai hàng so le, chữ chờ trắng ngà, chữ đã hát vàng, viền sẫm, tên bài và tông ở đầu.",
+ "play_res": [1920, 1080],
+ "fonts": {"Noto Sans": "NotoSans-Bold.ttf", "Noto Serif": "NotoSerif-Italic.ttf"},
+ "styles": [
+  "Style: Song,Noto Sans,113,&H0057D9FF,&H00FDFBFF,&H001E110C,&H970D0805,-1,0,0,0,100,100,0,0,1,5,3,5,0,0,0,1",
+  "Style: Cue,Noto Sans,50,&H007ADFFF,&H00FFFFFF,&H0022140B,&H9613100B,-1,0,0,0,100,100,1,0,1,2,1,5,0,0,0,1",
+  "Style: Title,Noto Serif,138,&H00E5F5FF,&H00FFFFFF,&H63372817,&H7029211A,0,-1,0,0,100,100,0,0,1,1.5,4,5,0,0,0,1",
+  "Style: Label,Noto Sans,37,&H00C8EDFF,&H00FFFFFF,&H62312114,&H9320140A,-1,0,0,0,100,100,5,0,1,1.2,1.2,5,0,0,0,1",
+  "Style: Brand,Noto Sans,34,&H19E3F6FF,&H00FFFFFF,&H89332316,&H9920140A,-1,0,0,0,100,100,5,0,1,1,1,5,0,0,0,1"
+ ],
+ "song": {"style": "Song", "font": "NotoSans-Bold.ttf", "size": 113, "outline": 5, "shadow": 3, "spacing": 0},
+ "rows": [
+  {"x": 803, "y": 775, "align": "center"},
+  {"x": 1117, "y": 900, "align": "center"}
+ ],
+ "countin": {"style": "Cue", "dy": [-103, -64], "anchor": "center", "on": "&H6CDFFF&", "off": "&H736355&", "sep": "  "},
+ "brand": {"style": "Brand", "x": 106, "y": 78, "text": "BOKIN  {\\c&H91D9FF&\\fs26\\fsp3}KARAOKE", "extra": "\\an4\\fad(180,340)"},
+ "title": {"style": "Title", "x": 940, "y": 411, "until_ms": 3200, "extra": "\\fad(260,480)"},
+ "label": {"style": "Label", "x": 940, "y": 526, "until_ms": 3060, "extra": "\\fad(260,450)", "sep": "    •    "},
+ "interlude": {"style": "Label", "x": 960, "y": 819, "text": "NHẠC DẠO", "before_ms": 220, "extra": "\\fad(270,300)"},
+ "fade": {"in_max_ms": 120, "out_max_ms": 150},
+ "safe": {"left": 0.05, "right": 0.05, "top": 0.05, "bottom": 0.10},
+ "min_scale": 0.8,
+ "logo": {"x": 0.05, "y": 0.05, "height": 90}
+}
