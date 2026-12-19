@@ -19,7 +19,7 @@ from ..core.store import ProjectStore
 from ..core.text import nfc
 from . import timing as tm
 from .assets import check_sync, register
-from .bokin_release import read_release, song_fields
+from .bokin_release import inside_release, read_release, song_fields
 
 
 class CreateError(ValueError):
@@ -77,6 +77,8 @@ def create_project(folder: Path, *, title: str, backing: Path | None = None, lyr
                    anchors=None, trust: str = "take", release: Path | None = None, project_id: str | None = None,
                    backing_approved: bool | None = None, changes=None) -> tuple[dict, dict]:
     folder = Path(folder)
+    if inside_release(folder):
+        raise CreateError("không tạo dự án trong thư mục bản duyệt (bản duyệt chỉ đọc): chọn thư mục khác")
     report: dict = {"warnings": [], "notes": []}
     p = model.new_project(title, project_id=project_id, key_label=key_label, template=template)
     p["genre_label"] = genre_label
@@ -92,6 +94,12 @@ def create_project(folder: Path, *, title: str, backing: Path | None = None, lyr
         mix = mix or (Path(roles["mix"]) if roles.get("mix") else None)
         vocal = vocal or (Path(roles["vocal_guide"]) if roles.get("vocal_guide") else None)
         beats = beats or (Path(roles["beats"]) if roles.get("beats") else None)
+        if lyrics is None and roles.get("lyrics"):
+            lyrics = Path(roles["lyrics"])
+            report["notes"].append("lời lấy từ bản duyệt")
+        if timing is None and roles.get("timing"):
+            timing = Path(roles["timing"])
+            report["notes"].append(f"mốc thực tìm thấy trong bản duyệt: {timing.name}")
         if backing_approved is None and info.get("state") == "approved" and roles.get("backing"):
             backing_approved = True
     else:

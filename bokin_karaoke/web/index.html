@@ -21,7 +21,7 @@
     <section class="card">
       <h2>Dự án</h2>
       <p class="muted">Mở lại một bài: mọi mốc đã lưu sau mỗi thao tác.</p>
-      <table id="projects" class="list"><thead><tr><th>Bài</th><th>Thư mục</th><th>Đã có mốc</th><th>Bản</th><th></th></tr></thead><tbody></tbody></table>
+      <table id="projects" class="list"><thead><tr><th>Bài</th><th>Thư mục</th><th>Đã có mốc</th><th>Bản</th><th>Người nghe</th><th></th></tr></thead><tbody></tbody></table>
       <p id="noProjects" class="muted" hidden>Chưa có dự án nào trong thư mục làm việc.</p>
     </section>
     <section class="card">
@@ -62,6 +62,7 @@
     <button id="undo" type="button" title="Hoàn tác (Ctrl+Z)">↶</button>
     <button id="redo" type="button" title="Làm lại (Ctrl+Y)">↷</button>
     <span class="grow"></span>
+    <label class="muted">Mẫu <select id="tplSel" title="Mẫu hiển thị (gồm mẫu kênh trong thư mục mau/)"></select></label>
     <span id="issueCount" class="pill"></span>
     <button id="previewBtn" type="button" title="Dựng thử 15 giây quanh vị trí đang nghe">Xem thử 15 s</button>
     <button id="exportBtn" class="primary" type="button">Xuất…</button>
@@ -86,6 +87,16 @@
       <div id="lines"></div>
     </section>
     <aside class="pane side">
+      <div class="card" id="statusCard">
+        <h3>Trạng thái</h3>
+        <p class="st"><b>Kiểm máy:</b> <span id="stTech"></span></p>
+        <p class="st"><b>Người nghe:</b> <span id="stListen"></span></p>
+        <div class="form two">
+          <label>Tên người nghe <input id="lsName" maxlength="80" autocomplete="name"></label>
+          <label>Ghi chú (chỗ lỗi, giây) <input id="lsNote" maxlength="500"></label>
+        </div>
+        <div class="btns"><button id="lsOk" type="button">Đã nghe: đạt</button><button id="lsNo" type="button">Đã nghe: chưa đạt</button></div>
+      </div>
       <div class="card" id="tokCard">
         <h3>Tiếng đang chọn</h3>
         <div id="tokEmpty" class="muted">Bấm một tiếng trong lời hoặc trên sóng.</div>
@@ -101,6 +112,8 @@
             <button id="bStart" type="button" title="[">Đặt đầu tại đây</button>
             <button id="bEnd" type="button" title="]">Đặt đuôi tại đây</button>
             <button id="bListen" type="button" title="P">Nghe tiếng này</button>
+            <button id="bAnchor" type="button" title="A: tiếng này vào ở chỗ đang nghe, phần sau của đoạn dời theo">Neo đoạn tại đây</button>
+            <button id="bAnchorEnd" type="button" title="Shift+A: như trên, dời tới hết bài">Neo tới hết bài</button>
             <button id="bClear" type="button">Xóa mốc</button>
             <button id="bMergeTok" type="button">Gộp với tiếng sau</button>
             <button id="bSplitTok" type="button">Tách tiếng (theo khoảng trắng)</button>
@@ -120,6 +133,7 @@
       <div class="card" id="previewCard" hidden>
         <h3>Xem thử</h3>
         <div id="previewMsg" class="muted"></div>
+        <p class="muted small">Tiếng của bản xem thử theo nguồn đang nghe: "Có giọng" hoặc "Giọng" để người nghe duyệt, "Nhạc đệm" như bản xuất.</p>
         <video id="previewVideo" controls playsinline hidden></video>
       </div>
       <div class="card">
@@ -128,6 +142,7 @@
           <dt>Space</dt><dd>phát / dừng</dd>
           <dt>T</dt><dd>bấm đầu tiếng kế tiếp (đuôi tiếng trước nếu chưa có)</dd>
           <dt>H (giữ)</dt><dd>nhấn: đầu tiếng, nhả: đuôi tiếng</dd>
+          <dt>A</dt><dd>neo: tiếng đang chọn vào ở chỗ đang nghe, phần sau của đoạn dời theo (Shift+A: tới hết bài)</dd>
           <dt>[ ]</dt><dd>đặt đầu / đuôi tiếng đang chọn</dd>
           <dt>Alt+← →</dt><dd>dời chỗ vào của tiếng 10 ms, kéo theo đuôi tiếng trước nếu liền nhau (thêm Shift: 50 ms)</dd>
           <dt>N / B</dt><dd>tiếng sau / trước</dd>

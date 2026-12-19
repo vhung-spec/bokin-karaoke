@@ -89,6 +89,7 @@ def new_project(title: str, *, project_id: str | None = None, key_label: str = "
         "imports": [],
         "settings": dict(DEFAULT_SETTINGS),
         "approved_by": None,
+        "listening": None,  # a listener's verdict on a timing revision (validate.listening_status)
         "created_at": now_iso(),
         "updated_at": now_iso(),
     }

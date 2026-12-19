@@ -3,8 +3,9 @@
 Làm video karaoke nhạc vàng, bolero: chữ chạy từng tiếng theo giọng hát, hai hàng xen kẽ, chấm báo vào, nhạc dạo. Chạy
 trên máy, không cần GPU, không cần mạng, không gọi dịch vụ trả phí.
 
-Trạng thái: **K0, K1, K2 xong** (xuất một bài bằng lệnh; màn biên tập bằng tai). K3–K5 đang làm. Xem
-`docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
+Trạng thái: **K0–K3 xong về kỹ thuật** (xuất một bài bằng lệnh; màn biên tập bằng tai; nhập bản duyệt BOKIN, neo
+theo đoạn, mẫu kênh, xem thử vùng cảnh báo, dựng thử trọn bài). **Chờ người nghe**: chưa bài nào được nghe duyệt. K4–K5
+đang làm. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
 
 ## Màn biên tập (dùng hằng ngày)
 
@@ -24,7 +25,14 @@ người khác). `--goc` là thư mục làm việc (ghi được nhiều thư m
   tiếng trên sóng. K khóa tiếng (kết quả tự động sau này không đè). "Đo trễ" đo độ trễ tay + loa (8 tiếng tích).
 - **Sửa lời**: tách/gộp tiếng, chia/gộp dòng, sửa lời dòng (giữ mốc các tiếng không đổi).
 - Mỗi thao tác lưu ngay (bản số mấy hiện trên thanh trên). Ctrl+Z / Ctrl+Y hoàn tác, làm lại, cả sau khi mở lại.
-- **Cần nghe kiểm**: ba vùng đáng nghe nhất, bấm để nghe đúng chỗ; danh sách đủ ở "Tất cả mục kiểm".
+- **Neo theo đoạn**: chọn tiếng đầu câu bị lệch, nghe tới chỗ đúng, bấm A: tiếng đó và phần còn lại của đoạn dời theo
+  (Shift+A: dời tới hết bài, dùng khi bản đệm chèn thêm dạo). Tiếng đã khóa không bị dời; chạm tiếng khác thì từ chối.
+- **Cần nghe kiểm**: ba vùng đáng nghe nhất, bấm để nghe đúng chỗ, hoặc "Xem thử" để dựng đúng vùng đó (tiếng theo nguồn
+  đang chọn: chọn Có giọng để nghe chữ chạy với giọng hát); danh sách đủ ở "Tất cả mục kiểm".
+- **Hai trạng thái** (thẻ bên phải): *Kỹ thuật* là kết quả máy kiểm (lỗi chặn, mục cần nghe); *Người nghe* là lời duyệt
+  của người đã nghe (ghi tên, bấm "Đã nghe, đạt" hoặc "Chưa đạt"). Sửa mốc sau khi duyệt thì thành "cần nghe lại";
+  đổi mẫu, nền không làm mất lời duyệt. Bản xuất ghi cả hai trạng thái.
+- **Mẫu** (thanh trên): mẫu chung và mẫu kênh (thư mục `mau/`); đổi mẫu không đổi mốc.
 - **Xem thử 15 s** quanh chỗ đang nghe (cùng chữ, phông, bộ lọc như bản cuối); **Xuất…** chọn mẫu, bản hát mẫu.
 
 ## Cài đặt (một lần)
@@ -71,11 +79,31 @@ Trên Windows: `.venv\Scripts\pip install -r requirements.txt`. FFmpeg đặt �
    .venv/bin/python -m bokin_karaoke sua "Du an/Ten bai" '{"op": "split_line", "line_id": "L15", "before": "L15T09"}'
    ```
 
+   Một câu và phần sau nó lệch cùng một khoảng (bản đệm chèn dạo): neo một lần, `--het-bai` để dời tới hết bài:
+
+   ```bash
+   .venv/bin/python -m bokin_karaoke neo-doan "Du an/Ten bai" L17T01 1:38.545 --het-bai
+   ```
+
 4. Xem thử 15 giây (cùng chữ, phông, bộ lọc như bản cuối):
 
    ```bash
    .venv/bin/python -m bokin_karaoke xem-thu "Du an/Ten bai" --tu 0:40 --den 0:55
    ```
+
+   Ba vùng cảnh báo nặng nhất, tiếng là bản có giọng (để người nghe xem chữ chạy có theo giọng không):
+
+   ```bash
+   .venv/bin/python -m bokin_karaoke xem-thu "Du an/Ten bai" --canh-bao 3 --co-giong
+   ```
+
+   Nghe xong, ghi lời duyệt (hoặc bấm trên màn biên tập):
+
+   ```bash
+   .venv/bin/python -m bokin_karaoke duyet-nghe "Du an/Ten bai" --nguoi "Tên người nghe" --ghi-chu "đã nghe 3 vùng"
+   ```
+
+   Chưa đạt thì thêm `--chua-dat`.
 
 5. Xuất. Mỗi lần xuất một thư mục mới trong `xuat/`, không ghi đè; dựng trong thư mục tạm rồi mới đổi tên:
 
@@ -92,6 +120,18 @@ Trên Windows: `.venv\Scripts\pip install -r requirements.txt`. FFmpeg đặt �
 Thay nền hoặc logo trên bài đã duyệt: `gan "Du an/Ten bai" background nen-moi.mp4` rồi `xuat` (mốc, ID, nhạc đệm giữ
 nguyên).
 
+## Mẫu kênh
+
+Mỗi kênh một mẫu: dựa trên mẫu gốc (`moon-v1`, `tv-blue-v1`), đổi màu chữ, chữ thương hiệu góc trên, chữ lúc nhạc dạo.
+Đặt trong thư mục `mau/` của dự án, hoặc `mau/` của thư mục chứa các dự án của kênh (mọi bài trong đó thấy mẫu này).
+
+```bash
+.venv/bin/python -m bokin_karaoke mau-kenh "Du an/mau" kenh-a --dua-tren tv-blue-v1 --ten "Kênh A" --chu-thuong-hieu "KÊNH A KARAOKE" --mau-da-hat "#FFC83C" --mau-chua-hat "#FFFFFF"
+```
+
+Lệnh không ghi đè mẫu đã có và vẽ luôn một ảnh xem mẫu (`xem-mau-kenh-a.png`). Xem một mẫu bất kỳ: `xem-mau tv-blue-v1
+mau.png`. Dòng dài được thu nhỏ để không tràn khỏi vùng an toàn, ở mọi mẫu.
+
 ## Bài thật
 
 Bản duyệt hiện có của bài thử thật chỉ có bản **có giọng**. Cần xuất **nhạc đệm không giọng** từ dự án phối nhạc
@@ -101,8 +141,11 @@ Bản duyệt hiện có của bài thử thật chỉ có bản **có giọng**
 .venv/bin/python -m bokin_karaoke ban-duyet "<thư mục bản duyệt>"
 ```
 
-lệnh này đọc bản kê (kiểm mã băm từng tệp) và đề xuất vai cho từng tệp; sau đó `tao ... --ban-duyet "<thư mục bản
-duyệt>" --dem <nhạc đệm vừa xuất> --loi loi.txt --moc suno-words.json`.
+lệnh này đọc bản kê (kiểm mã băm từng tệp) và đề xuất vai cho từng tệp: nhạc đệm, bản có giọng, giọng, phách, lời,
+mốc thực (tệp mốc từng chữ nếu bản duyệt có). Sau đó `tao ... --ban-duyet "<thư mục bản duyệt>" --dem <nhạc đệm vừa
+xuất>` (lời và mốc lấy từ bản duyệt nếu có; ghi `--loi`, `--moc` để dùng tệp khác). Bản duyệt là chỉ đọc: app không
+tạo dự án trong đó (màn biên tập lưu dự án vào `karaoke/` của thư mục làm việc). Bản duyệt chỉ có bản có giọng thì app
+dừng ở bước xuất và nói thiếu nhạc đệm.
 
 ## Bài thử tổng hợp
 
@@ -113,6 +156,16 @@ duyệt>" --dem <nhạc đệm vừa xuất> --loi loi.txt --moc suno-words.json
 Tạo một bài **tự làm** dài 5:12 có đáp án từng tiếng, mốc kiểu Suno có lỗi cố ý, nhạc đệm có chèn dạo 4 giây, giọng
 khác lần hát, hai bản mix có dấu nhận diện khác nhau. Chỉ để thử đường dựng; **không** phải bằng chứng căn giọng tốt.
 
+Dựng thử trọn bài (K3), ghi biên bản lỗi và thời gian vào `bien-ban.md`, `bien-ban.json`:
+
+```bash
+.venv/bin/python -m bokin_karaoke dung-thu /tmp/dung-thu
+```
+
+A: bản duyệt có lời và mốc thực, mẫu kênh, xem thử 3 vùng cảnh báo có giọng, xuất có hát mẫu, chấm với đáp án.
+B: bài thứ hai, bản đệm chèn dạo, mix cũ: chấm trước và sau một lần neo đoạn; hát mẫu phải bị từ chối. C: bộ mẫu Bến đò
+trăng và `check_video.py`. D: bản duyệt chỉ có bản có giọng: phải dừng, nói thiếu nhạc đệm.
+
 ## Đã kiểm
 
 ```bash
@@ -121,8 +174,10 @@ khác lần hát, hai bản mix có dấu nhận diện khác nhau. Chỉ để 
 
 `tests/test_core.py` (không cần FFmpeg), `tests/test_export.py` (cần FFmpeg, ~3 phút), `tests/test_editor.py` (máy
 chủ của màn biên tập: mã phiên, chặn trang lạ, thư mục ngoài; tạo, sửa, xung đột, hoàn tác; và trang thật trong
-Chromium: bấm T theo nhạc, kéo trên sóng, Alt+←, Ctrl+Z, khóa, mở lại; cần Node và Playwright). Gồm bộ mẫu Bến đò trăng (13
-bài thử của bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:
+Chromium: bấm T theo nhạc, kéo trên sóng, Alt+←, Ctrl+Z, khóa, mở lại, chọn mẫu, duyệt nghe, neo đoạn; cần Node và
+Playwright), `tests/test_k3.py` (bản duyệt: vai, lời, mốc, sửa tệp bị phát hiện, không ghi vào bản duyệt; neo đoạn;
+hai trạng thái; xem thử có giọng; mẫu kênh; dòng dài không tràn; dựng thử C, D). Gồm bộ mẫu Bến đò trăng (13 bài thử của
+bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:
 
 | Ca | Bài kiểm |
 |---|---|

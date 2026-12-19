@@ -180,3 +180,30 @@ def riskiest(issues: list[Issue], k: int = 3, window_ms: int = 15000) -> list[di
             g["reasons"].append(f"{i.where}: {i.message}")
     groups.sort(key=lambda g: (-g["score"], g["start_ms"]))
     return groups[:k]
+
+
+def listening_status(p: dict) -> dict:
+    """Whether a person has listened and approved this timing. Kept apart from the machine checks: an export can be
+    technically clean and still be waiting for an ear. An approval holds for the timing revision and backing it was given
+    for; a later change to the times, the words or the backing makes it stale."""
+    rec = p.get("listening")
+    backing = (p.get("assets", {}).get("backing") or {}).get("sha256")
+    if not rec:
+        return {"state": "waiting", "text": "chờ người nghe duyệt"}
+    who = f"{rec.get('by')} ({rec.get('at')}, bản {rec.get('revision')})"
+    if rec.get("timing_revision") != p.get("timing_revision") or rec.get("backing_sha256") != backing:
+        return {"state": "stale", "by": rec.get("by"),
+                "text": f"{who} đã nghe, nhưng mốc, lời hoặc nhạc đệm đã đổi sau đó: cần nghe lại"}
+    note = f": {rec['note']}" if rec.get("note") else ""
+    if rec.get("ok"):
+        return {"state": "approved", "by": rec.get("by"), "text": f"{who} đã nghe duyệt{note}"}
+    return {"state": "rejected", "by": rec.get("by"), "text": f"{who} nghe: chưa đạt{note}"}
+
+
+def status(p: dict, issues: list[Issue]) -> dict:
+    """Two separate answers: what the machine checked, and what is waiting for a listener."""
+    errs = sum(1 for i in issues if i.level == "error")
+    warns = sum(1 for i in issues if i.level == "warning")
+    tech = ("đạt kiểm máy" if not errs else f"{errs} lỗi chặn") + (f", {warns} mục cần nghe" if warns else "")
+    return {"technical": {"ok": not errs, "errors": errs, "warnings": warns, "text": tech},
+            "listening": listening_status(p)}

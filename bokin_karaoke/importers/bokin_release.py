@@ -6,7 +6,9 @@ for a WAV the SHA-256 of its samples). This reader checks the manifest's own che
 - backing (Nhạc đệm xuất): a master WAV without voice (no CO-GIONG / SUNO-AI in its name);
 - mix (Bản có giọng): the master WAV with the approved voice;
 - vocal_guide (Giọng để căn): a vocal stem (SUNO-AI / vocal), else the mix (only to listen while timing: never exported);
-- beats: analysis/timeline.json.
+- beats: analysis/timeline.json;
+- lyrics, timing: the approved lyrics (.txt) and word times of the same take (Suno words, LRC) when the release has them
+  ("real times if found"); the times are then imported onto the lyrics, never the other way round.
 
 A release with only the voiced master (master_only) cannot make a karaoke video by itself: that is said plainly, and the
 backing has to be exported from the arrangement first (by the arrangement project, not here).
@@ -23,6 +25,15 @@ MANIFEST, MANIFEST_SUM, FILES = "manifest.json", "manifest.sha256", "files"
 
 class ReleaseError(ValueError):
     pass
+
+
+def inside_release(path: Path) -> Path | None:
+    """The release folder that contains this path (itself or a parent with manifest.json and files/), if any"""
+    path = Path(path).resolve()
+    for d in (path, *path.parents):
+        if (d / MANIFEST).is_file() and (d / FILES).is_dir():
+            return d
+    return None
 
 
 def _voiced(name: str) -> bool:
@@ -103,6 +114,15 @@ def propose_roles(assets: list[dict]) -> dict:
     tl = [a for a in assets if a["kind"] == "timeline"]
     if tl:
         out["beats"] = tl[0]["path"]
+    lyr = [a for a in assets if a["kind"] == "lyrics" or (a["kind"] in (None, "text") and a["rel"].lower().endswith(".txt"))]
+    if len(lyr) == 1:
+        out["lyrics"] = lyr[0]["path"]
+    words = [a for a in assets if a["kind"] in ("timing", "words", "lyrics_timing") or
+             (a["rel"].lower().endswith((".json", ".lrc")) and any(k in Path(a["rel"]).name.lower() for k in ("words", "moc", "lrc")))]
+    if len(words) == 1:
+        out["timing"] = words[0]["path"]
+    elif len(words) > 1:
+        out["timing_choices"] = [a["path"] for a in words]
     return out
 
 

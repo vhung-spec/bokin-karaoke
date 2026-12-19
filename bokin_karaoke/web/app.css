@@ -71,3 +71,7 @@ progress { width: 300px; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #2b3846; padding: 8px 14px;
   border-radius: 6px; max-width: 80vw; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: pre-line; }
 #toast.show { opacity: 1; } #toast.bad { background: #5a2323; }
+
+.st { margin: 4px 0; } .st .ok { color: var(--green); } .st .bad { color: var(--red); } .st .wait { color: var(--orange); }
+.small { font-size: 12px; }
+.risky li .mini { margin-left: 6px; font-size: 12px; padding: 1px 6px; }

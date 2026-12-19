@@ -72,6 +72,8 @@ async function start() {
 
 // --- home ---------------------------------------------------------------------------------------------------------
 
+const LISTEN_SHORT = { waiting: "chờ nghe", approved: "đạt", rejected: "chưa đạt", stale: "nghe lại" };
+
 async function showHome() {
   stopAll();
   S.key = null; sessionStorage.removeItem("bokin-open");
@@ -86,6 +88,7 @@ async function showHome() {
     const pct = p.tokens ? Math.round(100 * p.timed / p.tokens) + "%" : "–";
     tb.append(el("tr", {}, el("td", { text: p.title || "(chưa đặt tên)" }), el("td", { text: p.folder, class: "path" }),
       el("td", { text: pct + " (" + p.timed + "/" + p.tokens + ")" }), el("td", { text: String(p.revision) }),
+      el("td", { text: LISTEN_SHORT[(p.listening || {}).state] || "–", title: (p.listening || {}).text || "" }),
       el("td", {}, el("button", { type: "button", text: "Mở", onclick: () => openProject(p.key) }))));
   }
   const rs = $("rootSel");
@@ -136,6 +139,7 @@ async function readRelease() {
   $("releaseInfo").textContent = "Bản duyệt: " + (r.data.title || "") + " · " + (r.data.release_id || "") + " · " + (r.data.state || "") +
     ((r.data.problems || []).length ? " · " + r.data.problems.join("; ") : "") + ((r.data.notes || []).length ? " · " + r.data.notes.join("; ") : "");
   if (!$("newTitle").value && r.data.title) $("newTitle").value = r.data.title;
+  $("releaseInfo").textContent += " · Bản duyệt chỉ đọc: dự án sẽ lưu ở thư mục karaoke/ của thư mục làm việc.";
 }
 
 async function createProject() {
@@ -175,8 +179,10 @@ async function openProject(key, view) {
     if (view.media[role]) { a.src = mediaUrl("/media/" + role + "?" + q({ key })); } else { a.removeAttribute("src"); a.load(); }
   }
   S.active = view.media.backing ? "backing" : (view.media.mix ? "mix" : "vocal_guide");
-  const tpl = $("expTemplate"); tpl.replaceChildren();
-  for (const t of S.state.templates) tpl.append(el("option", { value: t.id, text: t.name + " (" + t.id + ")" }));
+  for (const id of ["expTemplate", "tplSel"]) {
+    const sel = $(id); sel.replaceChildren();
+    for (const t of view.templates || S.state.templates) sel.append(el("option", { value: t.id, text: t.name + " (" + t.id + ")" + (t.base ? " · mẫu kênh" : "") }));
+  }
   setView(view);
   const first = firstUntimed() || allTokens()[0];
   if (first) select(first.id, false);
@@ -196,7 +202,27 @@ function setView(v) {
   ic.textContent = v.errors ? v.errors + " lỗi chặn · " + v.warnings + " cần nghe" : (v.warnings ? v.warnings + " cần nghe" : "đủ để xuất");
   ic.className = "pill " + (v.errors ? "bad" : "ok");
   for (const n of v.notes || []) toast(n);
-  drawLines(); drawToken(); drawIssues();
+  if (document.activeElement !== $("tplSel")) $("tplSel").value = v.template;
+  drawLines(); drawToken(); drawIssues(); drawStatus();
+}
+
+function drawStatus() {
+  const st = S.view.status; if (!st) return;
+  $("stTech").textContent = st.technical.text; $("stTech").className = st.technical.ok ? "ok" : "bad";
+  const l = st.listening;
+  $("stListen").textContent = l.text; $("stListen").className = l.state === "approved" ? "ok" : (l.state === "rejected" ? "bad" : "wait");
+}
+function listen(ok) {
+  const by = $("lsName").value.trim();
+  if (!by) { toast("ghi tên người nghe", true); $("lsName").focus(); return; }
+  localStorage.setItem("bokin-listener", by);
+  send([{ op: "listen", ok, by, note: $("lsNote").value.trim() }], ok ? "nghe: đạt" : "nghe: chưa đạt");
+  $("lsNote").value = "";
+}
+function anchor(toEnd) {
+  const t = S.sel && tokenById(S.sel); if (!t) return;
+  const at = tapAt();
+  send([{ op: "anchor_section", id: t.id, start_ms: at, to_end: !!toEnd }], (toEnd ? "neo tới hết bài tại " : "neo đoạn tại ") + t.text);
 }
 
 function setSave(st, msg) {
@@ -277,7 +303,10 @@ function drawToken() {
 function drawIssues() {
   const ol = $("risky"); ol.replaceChildren();
   for (const g of S.view.riskiest) {
-    ol.append(el("li", { onclick: () => listenAt(g.start_ms) }, el("b", { text: fmt(g.start_ms) + " · " }), g.reasons.join(" · ")));
+    const a = Math.max(0, g.start_ms - 3000), b = Math.min(S.p.duration_ms, Math.max(g.end_ms + 4000, a + 12000), a + 20000);
+    ol.append(el("li", {}, el("b", { text: fmt(g.start_ms) + " · " }), g.reasons.join(" · "),
+      el("button", { type: "button", class: "mini", text: "Nghe", onclick: () => listenAt(g.start_ms) }),
+      el("button", { type: "button", class: "mini", text: "Xem thử", onclick: () => previewHere(a, b) })));
   }
   if (!S.view.riskiest.length) ol.append(el("li", { class: "muted", text: "Không có vùng nào cần nghe thêm." }));
   const ul = $("allIssues"); ul.replaceChildren();
@@ -585,6 +614,7 @@ window.addEventListener("keydown", (ev) => {
   else if (k === "b") { const n = neighbour(S.sel, -1); if (n) select(n.id, !S.playing); }
   else if (k === "l") toggleLoop();
   else if (k === "k") toggleLock();
+  else if (k === "a") anchor(ev.shiftKey);
   else if (k === "p") listenToken();
   else if (k === "escape") { S.loop = null; $("mode").textContent = ""; }
   else if (["1", "2", "3"].includes(k)) switchSource(SOURCES[Number(k) - 1]);
@@ -621,7 +651,11 @@ function bind() {
       send([{ op: "set_token", id: t.id, [field]: v }], "sửa số " + t.text);
     };
   }
-  $("previewBtn").onclick = previewHere;
+  $("previewBtn").onclick = () => previewHere();
+  $("bAnchor").onclick = () => anchor(false); $("bAnchorEnd").onclick = () => anchor(true);
+  $("lsName").value = localStorage.getItem("bokin-listener") || "";
+  $("lsOk").onclick = () => listen(true); $("lsNo").onclick = () => listen(false);
+  $("tplSel").onchange = () => send([{ op: "set_meta", template: $("tplSel").value }], "đổi mẫu " + $("tplSel").value);
   $("exportBtn").onclick = () => { $("expResult").replaceChildren(); $("expLog").replaceChildren(); $("expProgress").hidden = true; $("expTemplate").value = S.view.template; $("expState").textContent = S.view.errors ? S.view.errors + " lỗi chặn: sửa trước khi xuất bản chính thức." : (S.view.warnings ? S.view.warnings + " mục cần nghe chưa xử lý: vẫn xuất được, danh sách ghi trong qc.json." : "Không còn mục cần nghe."); $("exportDlg").showModal(); };
   $("expClose").onclick = () => $("exportDlg").close();
   $("expGo").onclick = exportNow;
@@ -642,16 +676,18 @@ async function waitJob(id, onTick) {
   }
 }
 
-async function previewHere() {
+async function previewHere(from, to) {
   await S.queue;
-  const a = Math.max(0, nowMs() - 2000), b = Math.min(S.p.duration_ms, a + 15000);
+  const a = typeof from === "number" ? from : Math.max(0, nowMs() - 2000);
+  const b = typeof to === "number" ? to : Math.min(S.p.duration_ms, a + 15000);
+  const sound = S.active;
   $("previewCard").hidden = false; $("previewVideo").hidden = true;
   $("previewMsg").textContent = "Đang dựng " + fmt(a) + " – " + fmt(b) + " (cùng chữ, phông, bộ lọc như bản cuối)…";
-  const r = await api("/api/preview", { key: S.key, start_ms: a, end_ms: b });
+  const r = await api("/api/preview", { key: S.key, start_ms: a, end_ms: b, audio: sound, template: $("tplSel").value });
   if (!r.ok) { $("previewMsg").textContent = r.data.error; return; }
   const j = await waitJob(r.data.job, (j) => { $("previewMsg").textContent = "Đang dựng… " + Math.round(100 * j.progress) + "%"; });
   if (j.state !== "done") { $("previewMsg").textContent = "Không dựng được: " + (j.error || j.state); return; }
-  $("previewMsg").textContent = "Bản " + j.result.revision + " · " + fmt(j.result.start_ms) + " – " + fmt(j.result.end_ms) + " · " + j.result.seconds + " s" + (j.result.checks_ok ? "" : " · KIỂM KHÔNG ĐẠT: " + j.result.problems.join("; "));
+  $("previewMsg").textContent = "Bản " + j.result.revision + " · " + "tiếng " + ROLE_NAMES[j.result.audio] + " · " + fmt(j.result.start_ms) + " – " + fmt(j.result.end_ms) + " · " + j.result.seconds + " s" + (j.result.checks_ok ? "" : " · KIỂM KHÔNG ĐẠT: " + j.result.problems.join("; "));
   const v = $("previewVideo"); v.src = mediaUrl(j.result.url + "?" + q({ key: S.key })); v.hidden = false; pause(); v.play().catch(() => {});
 }
 

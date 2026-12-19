@@ -26,9 +26,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from .. import __version__
 from ..core import model
 from ..core.edit import EditError
-from ..core.layout import derive, list_templates, load_template
+from ..core.layout import derive, list_templates, load_template, template_dirs
 from ..core.store import Conflict, ProjectStore
-from ..core.validate import check, riskiest
+from ..core.validate import check, listening_status, riskiest, status
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 SKIP_DIRS = {"xuat", "xem-thu", "history", ".cache", ".venv", "node_modules", "__pycache__", ".git"}
@@ -129,9 +129,13 @@ class Workspace:
                         continue
                     toks = [t for line in p.get("lines", []) for t in line.get("tokens", [])]
                     timed = sum(1 for t in toks if t.get("start_ms") is not None and t.get("end_ms") is not None)
+                    try:
+                        lis = listening_status(p)
+                    except (TypeError, AttributeError):
+                        lis = {"state": "waiting", "text": "?"}
                     out.append({"key": self.key(Path(dirpath)), "folder": Path(dirpath).name, "title": p.get("title"),
                                 "revision": p.get("revision"), "duration_ms": p.get("duration_ms"),
-                                "tokens": len(toks), "timed": timed, "modified": f.stat().st_mtime})
+                                "tokens": len(toks), "timed": timed, "modified": f.stat().st_mtime, "listening": lis})
                     dirnames[:] = []
                 if len(out) >= limit:
                     return out
@@ -194,7 +198,7 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
         return st
 
     def view(key: str, p: dict, st: ProjectStore, notes: list[str] | None = None) -> dict:
-        tpl = load_template(p.get("template") or "moon-v1", [st.folder / "mau"])
+        tpl = load_template(p.get("template") or "moon-v1", template_dirs(st.folder))
         lay = derive(p, tpl)
         issues = check(p, official=True, template=tpl, layout=lay)
         media = {}
@@ -206,7 +210,8 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
         return {"key": key, "project": p, "layout": lay.as_dict(), "issues": [i.as_dict() for i in issues],
                 "riskiest": riskiest(issues), "errors": sum(1 for i in issues if i.level == "error"),
                 "warnings": sum(1 for i in issues if i.level == "warning"), "stack": st.stack_info(), "media": media,
-                "notes": notes or [], "template": tpl["id"]}
+                "notes": notes or [], "template": tpl["id"], "status": status(p, issues),
+                "templates": list_templates(template_dirs(st.folder))}
 
     def body_key(body: dict) -> str:
         k = body.get("key")
@@ -225,7 +230,7 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
             ff = {"error": str(e)}
         return {"version": __version__, "roots": [{"key": f"{i}/", "name": r.name or str(r), "path": str(r)}
                                                   for i, r in enumerate(ws.roots)],
-                "templates": list_templates(), "ffmpeg": ff}
+                "templates": list_templates([r / "mau" for r in ws.roots]), "ffmpeg": ff}
 
     @app.get("/api/projects")
     def projects():
@@ -397,12 +402,17 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
         from ..importers.assets import AssetError
         from ..importers.create import CreateError, create_project
         parent = ws.path(str(body.get("dir") or ""))
+        from ..importers.bokin_release import inside_release
+        name = model.slug(str(body.get("folder") or body.get("title") or "bai-moi"))[:60] or "bai-moi"
+        moved = None
+        if inside_release(parent):  # a release is read only: the project goes to <work folder>/karaoke
+            root = ws.roots[int(str(body.get("dir")).partition("/")[0])]
+            parent, moved = root / "karaoke", True
+        folder = parent / name
         try:
-            load_template(str(body.get("template") or "moon-v1"))
+            load_template(str(body.get("template") or "moon-v1"), template_dirs(folder))
         except Exception as e:  # noqa: BLE001
             return JSONResponse({"error": str(e)}, 422)
-        name = model.slug(str(body.get("folder") or body.get("title") or "bai-moi"))[:60] or "bai-moi"
-        folder = parent / name
         if (folder / "project.json").exists():
             return JSONResponse({"error": f"đã có dự án '{name}' ở đây"}, 409)
         files = body.get("files") or {}
@@ -422,6 +432,8 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
         except (CreateError, AssetError, ValueError, OSError) as e:
             return JSONResponse({"error": str(e)}, 422)
         key = ws.key(folder)
+        if moved:
+            rep.setdefault("notes", []).insert(0, f"dự án lưu ở karaoke/{name} (không ghi vào thư mục bản duyệt)")
         return {**view(key, p, ProjectStore(folder)), "report": rep}
 
     @app.post("/api/release")
@@ -443,11 +455,14 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
         st = store_of(key)
         a, b = int(body.get("start_ms", 0)), int(body.get("end_ms", 0))
         tpl = body.get("template")
+        audio = body.get("audio") or "backing"
+        if audio not in ("backing", "mix", "vocal_guide"):
+            raise HTTPException(400, "nguồn tiếng không rõ")
 
         def run(job):
             r = preview(st.folder, a, b, template_name=tpl, on_progress=lambda f: job.update(progress=f),
-                        should_stop=lambda: job["stop"])
-            return {**{k: r[k] for k in ("name", "revision", "timing_revision", "start_ms", "end_ms", "seconds")},
+                        should_stop=lambda: job["stop"], audio=audio)
+            return {**{k: r[k] for k in ("name", "revision", "timing_revision", "start_ms", "end_ms", "seconds", "audio")},
                     "url": f"/files/xem-thu/{r['name']}", "checks_ok": r["checks"]["ok"],
                     "problems": r["checks"]["problems"]}
         return {"job": jobs.start("preview", key, run, start_ms=a, end_ms=b)}

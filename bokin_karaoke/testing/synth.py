@@ -67,6 +67,34 @@ Nguyện lòng giữ trọn câu ca
 [Lặp lại: Điệp khúc]
 """
 
+# A second song, also written for this test: shorter, one chorus repeated once
+LYRICS_2 = """[Phiên khúc 1]
+Đêm về trên phố nhỏ
+Gió lạnh qua hàng me
+Người đi không hẹn trước
+Để lại tiếng ve hè
+Đèn khuya soi bóng đổ
+Ai còn đứng đợi ai
+
+[Điệp khúc]
+Thôi người ơi đừng khóc
+Mùa mưa rồi sẽ qua
+Ngày mai trời lại nắng
+Ta về chung mái nhà
+
+[Phiên khúc 2]
+Chiều nghiêng trên bến vắng
+Con nước lặng lờ trôi
+Lời ru xưa còn đó
+Mà người đã xa xôi
+Thuyền ai neo cuối bãi
+Chờ trăng lên đầu non
+
+[Lặp lại: Điệp khúc]
+"""
+
+VARIANTS = {1: ("Bài thử tổng hợp", "bai-thu-tong-hop", LYRICS), 2: ("Bài thử tổng hợp 2", "bai-thu-tong-hop-2", LYRICS_2)}
+
 # A minor, a gentle line per verse (semitones from A3)
 SCALE = [0, 2, 3, 5, 7, 8, 10, 12, 14, 15]
 
@@ -245,10 +273,10 @@ def _suno_words(timed: list[dict], lines: list[dict], rng: np.random.Generator) 
     # all inside the first verse, so a short cut of the song has every kind of fault
     merged_at = 12    # this token and the next become one word
     extra_after = 27  # an "ơi" that is not in the lyrics
-    missing = next(i for i in range(34, len(flat))  # a word Suno left out (inside a line)
-                   if 0 < flat[i][1] < len(timed[flat[i][0]]["tokens"]) - 1)
-    no_mark = next(i for i in range(18, len(flat)) if bare(flat[i][2]["text"]) != flat[i][2]["text"].lower()
-                   and i not in (merged_at, merged_at + 1, missing))  # a word without its tone marks
+    missing = next((i for i in range(34, len(flat))  # a word Suno left out (inside a line)
+                    if 0 < flat[i][1] < len(timed[flat[i][0]]["tokens"]) - 1), None)
+    no_mark = next((i for i in range(18, len(flat)) if bare(flat[i][2]["text"]) != flat[i][2]["text"].lower()
+                    and i not in (merged_at, merged_at + 1, missing)), None)  # a word without its tone marks
     for i, (li, k, tok) in enumerate(flat):
         if i in skip:
             continue
@@ -284,14 +312,16 @@ def _suno_words(timed: list[dict], lines: list[dict], rng: np.random.Generator) 
     return out, faults
 
 
-def make(folder: Path, seconds: int | None = None, seed: int = 7) -> dict:
-    """Write the test song. seconds: keep only the lines that end before this (a short version for quick tests)."""
+def make(folder: Path, seconds: int | None = None, seed: int = 7, variant: int = 1) -> dict:
+    """Write the test song. seconds: keep only the lines that end before this (a short version for quick tests).
+    variant 2: another song (other words, shorter)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
-    parsed = parse_lyrics(LYRICS)
-    p = new_project("Bài thử tổng hợp", project_id="bai-thu-tong-hop", key_label="La thứ")
-    p["lyrics_raw"] = LYRICS
+    title, project_id, song_lyrics = VARIANTS[variant]
+    parsed = parse_lyrics(song_lyrics)
+    p = new_project(title, project_id=project_id, key_label="La thứ")
+    p["lyrics_raw"] = song_lyrics
     p["lines"], p["sections"] = lines_from_lyrics(parsed)
     chorus = {sec["id"] for sec in p["sections"] if "Điệp" in sec["label"]}
     timed, info = plan_times(p["lines"], seed)
@@ -335,7 +365,7 @@ def make(folder: Path, seconds: int | None = None, seed: int = 7) -> dict:
         extra = int(4.0 * RATE) - len(ins)
         ins = np.concatenate([ins, backing[cut - extra: cut]]) if extra > 0 else ins[: int(4.0 * RATE)]
         _write_wav(folder / "dem-chen-dao.wav", np.concatenate([backing[:cut], ins, backing[cut:]]) * g)
-    lyrics = LYRICS
+    lyrics = song_lyrics
     if seconds:  # only the lines kept, under their section labels
         labels = {sec["id"]: sec["label"] for sec in p["sections"]}
         rows, cur = [], None
@@ -365,7 +395,7 @@ def make(folder: Path, seconds: int | None = None, seed: int = 7) -> dict:
             "rests_before": [x for x in info["rests"] if x in by_id], "held_3300": [x for x in info["held_3300"] if x in by_id],
             "splice_at_ms": splice_at, "splice_ms": 4000 if splice_at else 0, "suno_faults": faults,
             "markers_hz": {"dem.wav": 2900, "co-giong.wav": [2900, 4100], "co-giong-cu.wav": [2900, 3300]},
-            "take_shift_ms": shift, "seed": seed}
+            "take_shift_ms": shift, "seed": seed, "title": title, "project_id": project_id, "variant": variant}
     (folder / "bai-thu.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return meta
 
@@ -383,3 +413,42 @@ def tone_levels(path: Path, freqs: list[float], start_s: float = 0.6, end_s: flo
         band = (hz > f - 15) & (hz < f + 15)
         out[f] = round(20 * math.log10(float(spec[band].max()) / top + 1e-12), 1)
     return out
+
+
+def make_release(song: Path, store: Path, *, master_only: bool = False, with_words: bool = True,
+                 release_id: str = "R001") -> Path:
+    """A BOKIN approved release (bản duyệt) made from a test song folder, in the form `bokin_release` reads:
+    <store>/<project_id>/<release_id>/manifest.json, manifest.sha256, files/... master_only: only the voiced master
+    (what the real test song has today), so the backing has to come from elsewhere."""
+    import hashlib
+    import shutil
+    song = Path(song)
+    meta = json.loads((song / "bai-thu.json").read_text(encoding="utf-8"))
+    folder = Path(store) / meta.get("project_id", "bai-thu-tong-hop") / release_id
+    files = folder / "files"
+    stem = meta.get("project_id", "bai-thu-tong-hop")
+    plan = [(f"masters/{stem} - CO-GIONG.wav", "co-giong.wav", "master", True)]
+    if not master_only:
+        plan += [(f"masters/{stem} - DEM.wav", "dem.wav", "master", False),
+                 ("stems/giong-SUNO-AI.wav", "giong.wav", "stem", True),
+                 ("analysis/timeline.json", "phach.json", "timeline", False),
+                 ("lyrics/loi.txt", "loi.txt", "lyrics", False)]
+        if with_words:
+            plan.append(("analysis/suno-words.json", "suno-words.json", "timing", True))
+    assets = []
+    for rel, src, kind, ai in plan:
+        dst = files / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(song / src, dst)
+        h = hashlib.sha256(dst.read_bytes()).hexdigest()
+        assets.append({"path": rel, "kind": kind, "bytes": dst.stat().st_size, "sha256": h, "ai_voice": ai,
+                       "rights": "bài thử tự làm"})
+    manifest = {"schema_version": 1, "project_id": stem, "release_id": release_id, "state": "approved",
+                "title": meta.get("title", "Bài thử tổng hợp"), "created_at": "2026-12-19T00:00:00+0700",
+                "approval": {"by": "người thử", "at": "2026-12-19T00:00:00+0700"},
+                "duration_ms": meta["duration_ms"], "exceptions": [], "rights": {"note": "bài thử tự làm"},
+                "assets": assets}
+    body = json.dumps(manifest, ensure_ascii=False, indent=1).encode("utf-8")
+    (folder / "manifest.json").write_bytes(body)
+    (folder / "manifest.sha256").write_text(hashlib.sha256(body).hexdigest() + "  manifest.json\n")
+    return folder

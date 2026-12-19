@@ -202,3 +202,7 @@ def test_editor_page_tap_drag_undo_reload(work, tmp_path):
     assert out["afterNudge"] == -80 and out["afterUndo"] == -90
     assert out["touching"] and out["secondMoved"] == -10 and out["stillTouching"]
     assert out["locked"] is True and out["sameAfterReload"]
+    assert "lỗi chặn" in out["techText"] or "đạt kiểm máy" in out["techText"]
+    assert "Người nghe thử" in out["listenText"] and "đã nghe duyệt" in out["listenText"]
+    assert out["anchorDeltas"] == [0] * 8 + [100] * (out["chips"] - 8)  # the rest of the section moved together
+    assert "cần nghe lại" in out["staleText"]

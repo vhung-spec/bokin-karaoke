@@ -76,6 +76,25 @@ const { chromium } = require("playwright");
     await pg.waitForFunction(() => !S.inflight);
     p = await project();
     out.locked = p.project.lines[0].tokens[0].locked;
+    // template of the song, a listener's verdict, then a section anchor (A) that makes the verdict stale
+    await pg.selectOption("#tplSel", "tv-blue-v1");
+    await pg.waitForFunction(() => S.p.template === "tv-blue-v1" && !S.inflight);
+    out.techText = await pg.textContent("#stTech");
+    await pg.fill("#lsName", "Người nghe thử");
+    await pg.click("#lsOk");
+    await pg.waitForFunction(() => S.view.status.listening.state === "approved" && !S.inflight);
+    out.listenText = await pg.textContent("#stListen");
+    p = await project();
+    const k = 8, before = p.project.lines.flatMap((l) => l.tokens);
+    await pg.click(`#lines .chip >> nth=${k}`);
+    await pg.evaluate((ms) => seekTo(ms), before[k].start_ms + 100);
+    await pg.waitForTimeout(200);
+    await pg.keyboard.press("a");
+    await pg.waitForFunction((r) => S.rev > r && !S.inflight, p.project.revision);
+    p = await project();
+    const after = p.project.lines.flatMap((l) => l.tokens);
+    out.anchorDeltas = after.map((t, i) => t.start_ms - before[i].start_ms);
+    out.staleText = await pg.textContent("#stListen");
     // reopen: same times
     await pg.reload();
     await pg.waitForSelector("#lines .chip");

@@ -9,10 +9,15 @@
   python -m bokin_karaoke sua <thư mục dự án> '{"op": "split_line", ...}' | @ops.json
   python -m bokin_karaoke gan <thư mục dự án> background|logo|backing|mix|vocal_guide <tệp>
   python -m bokin_karaoke kiem <thư mục dự án> [--chinh-thuc]
-  python -m bokin_karaoke xem-thu <thư mục dự án> --tu 0:30 [--den 0:45] [--mau tv-blue-v1]
+  python -m bokin_karaoke xem-thu <thư mục dự án> --tu 0:30 [--den 0:45] [--mau tv-blue-v1] [--co-giong]
+  python -m bokin_karaoke xem-thu <thư mục dự án> --canh-bao [3] [--co-giong]   các vùng đáng nghe nhất
+  python -m bokin_karaoke neo-doan <thư mục dự án> L17T01 1:38.545 [--het-bai]  neo tiếng, phần sau của đoạn dời theo
+  python -m bokin_karaoke duyet-nghe <thư mục dự án> --nguoi "Tên" [--chua-dat] [--ghi-chu "..."]
   python -m bokin_karaoke xuat <thư mục dự án> [--hat-mau] [--mau ...] [--ra <thư mục>]
   python -m bokin_karaoke dong-bo <thư mục dự án> <vai A> <vai B> [--cach wave|onset]
   python -m bokin_karaoke ban-duyet <thư mục bản duyệt>
+  python -m bokin_karaoke mau-kenh <thư mục mẫu> <id> --dua-tren tv-blue-v1 [--ten ...] [--chu-thuong-hieu ...] ...
+  python -m bokin_karaoke dung-thu <thư mục ra> [--bai ...]                dựng thử trọn bài, ghi biên bản lỗi và thời gian
   python -m bokin_karaoke cham <chuẩn.json> <dự đoán.json>
   python -m bokin_karaoke bai-thu <thư mục> [--giay 75]  bài thử tổng hợp có đáp án (không phải bài thật)
   python -m bokin_karaoke mo [--cong 8765] [--khong-mo-trinh-duyet] [--goc <thư mục làm việc> ...]
@@ -127,27 +132,84 @@ def cmd_kiem(a) -> int:
     import tempfile
 
     from .core import model
-    from .core.layout import load_template
+    from .core.layout import load_template, template_dirs
     from .render.package import qc_report
     folder = Path(a.folder)
     p = model.load(folder / "project.json")
-    tpl = load_template(a.mau or p.get("template") or "moon-v1", [folder / "mau"])
+    tpl = load_template(a.mau or p.get("template") or "moon-v1", template_dirs(folder))
     with tempfile.TemporaryDirectory() as td:
         qc = qc_report(p, tpl, Path(td), official=a.chinh_thuc)
-    out = {k: qc[k] for k in ("ok", "errors", "warnings", "riskiest")}
+    out = {k: qc[k] for k in ("ok", "errors", "warnings", "status", "riskiest")}
     out["issues"] = [f"[{i['level']}] {i['where']}: {i['message']}" for i in qc["issues"] if i["level"] != "info" or a.het]
     _print(out)
     return 0 if qc["ok"] else 2
 
 
 def cmd_xem_thu(a) -> int:
-    from .render.package import preview
-    start = _ms(a.tu)
-    end = _ms(a.den) if a.den else start + 15000
-    r = preview(Path(a.folder), start, end, template_name=a.mau)
-    _print({k: r[k] for k in ("file", "revision", "timing_revision", "start_ms", "end_ms", "seconds")} |
-           {"checks_ok": r["checks"]["ok"], "problems": r["checks"]["problems"]})
-    return 0 if r["checks"]["ok"] else 2
+    from .core import model
+    from .core.layout import load_template, template_dirs
+    from .render.package import ExportError, preview, warning_spots
+    folder = Path(a.folder)
+    audio = "mix" if a.co_giong else "backing"
+    if a.canh_bao:
+        p = model.load(folder / "project.json")
+        tpl = load_template(a.mau or p.get("template") or "moon-v1", template_dirs(folder))
+        windows = [(s["from_ms"], s["to_ms"], s["reasons"]) for s in warning_spots(p, tpl, k=a.canh_bao)]
+        if not windows:
+            _print({"spots": [], "note": "không còn vùng cảnh báo nào"})
+            return 0
+    else:
+        if not a.tu:
+            print("cần --tu hoặc --canh-bao", file=sys.stderr)
+            return 2
+        start = _ms(a.tu)
+        windows = [(start, _ms(a.den) if a.den else start + 15000, [])]
+    out, ok = [], True
+    for start, end, why in windows:
+        try:
+            r = preview(folder, start, end, template_name=a.mau, audio=audio)
+        except ExportError as e:
+            print(str(e), file=sys.stderr)
+            return 2
+        ok = ok and r["checks"]["ok"]
+        out.append({k: r[k] for k in ("file", "revision", "timing_revision", "start_ms", "end_ms", "seconds")} |
+                   {"checks_ok": r["checks"]["ok"], "problems": r["checks"]["problems"]} | ({"why": why} if why else {}))
+    _print(out[0] if len(out) == 1 and not a.canh_bao else out)
+    return 0 if ok else 2
+
+
+def cmd_duyet_nghe(a) -> int:
+    """A listener's verdict, kept apart from the machine checks"""
+    from .core.edit import EditError
+    from .core.store import Conflict, ProjectStore
+    from .core.validate import listening_status
+    st = ProjectStore(Path(a.folder))
+    p = st.load()
+    try:
+        p2, notes = st.edit(p["revision"], [{"op": "listen", "ok": not a.chua_dat, "by": a.nguoi, "note": a.ghi_chu or ""}],
+                            label="nghe duyệt")
+    except (EditError, Conflict) as e:
+        print(f"không ghi được: {e}", file=sys.stderr)
+        return 2
+    _print({"revision": p2["revision"], "listening": listening_status(p2), "notes": notes})
+    return 0
+
+
+def cmd_neo_doan(a) -> int:
+    """Section anchor: a syllable starts at a time and the rest of its section moves with it"""
+    from .core.edit import EditError
+    from .core.store import Conflict, ProjectStore
+    st = ProjectStore(Path(a.folder))
+    p = st.load()
+    try:
+        p2, notes = st.edit(p["revision"], [{"op": "anchor_section", "id": a.tieng, "start_ms": _ms(a.luc),
+                                              "to_end": a.het_bai}],
+                            label=f"neo đoạn tại {a.tieng}")
+    except (EditError, Conflict) as e:
+        print(f"không neo được: {e}", file=sys.stderr)
+        return 2
+    _print({"revision": p2["revision"], "timing_revision": p2["timing_revision"], "notes": notes})
+    return 0
 
 
 def cmd_xuat(a) -> int:
@@ -233,7 +295,7 @@ def cmd_sua(a) -> int:
 
 def cmd_bai_thu(a) -> int:
     from .testing.synth import make
-    meta = make(Path(a.folder), seconds=a.giay, seed=a.hat_giong)
+    meta = make(Path(a.folder), seconds=a.giay, seed=a.hat_giong, variant=a.bai)
     _print({k: v for k, v in meta.items() if k != "take_shift_ms"})
     return 0
 
@@ -243,6 +305,61 @@ def cmd_cham(a) -> int:
     from .core.score import score
     _print(score(*[json.loads(Path(f).read_text(encoding="utf-8-sig")) if a.tho else load(Path(f)) for f in (a.gold, a.pred)]))
     return 0
+
+
+def cmd_mau_kenh(a) -> int:
+    """A channel's template: a base template with its own colours and words, in <folder>/<id>.json (never overwritten),
+    and a still to look at"""
+    from .core.layout import LayoutError, check_channel, load_template
+    from .render.still import template_still
+    d = Path(a.folder)
+    t = {"id": a.id, "base": a.dua_tren, "name": a.ten or a.id, "note": a.ghi_chu or "Mẫu kênh"}
+    if a.chu_thuong_hieu is not None:
+        t["brand"] = {"text": a.chu_thuong_hieu}
+    if a.chu_nhac_dao is not None:
+        t["interlude"] = {"text": a.chu_nhac_dao}
+    colors = {k: v for k, v in (("sung", a.mau_da_hat), ("unsung", a.mau_chua_hat), ("outline", a.mau_vien),
+                                ("cue", a.mau_cham)) if v}
+    if colors:
+        t["colors"] = colors
+    try:
+        check_channel(t)
+    except LayoutError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    f = d / f"{a.id}.json"
+    if f.exists():
+        print(f"đã có {f}: không ghi đè (đổi id hoặc sửa tệp đó)", file=sys.stderr)
+        return 2
+    d.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(t, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    try:
+        tpl = load_template(a.id, [d])
+    except LayoutError as e:
+        f.unlink()
+        print(str(e), file=sys.stderr)
+        return 2
+    png = template_still(tpl, d / f"xem-mau-{a.id}.png", background=Path(a.nen) if a.nen else None)
+    _print({"template": str(f), "still": str(png), "based_on": a.dua_tren})
+    return 0
+
+
+def cmd_xem_mau(a) -> int:
+    """A still of any template (to compare two looks)"""
+    from .core.layout import load_template
+    from .render.still import template_still
+    dirs = [Path(a.thu_muc)] if a.thu_muc else []
+    tpl = load_template(a.id, dirs)
+    png = template_still(tpl, Path(a.ra), background=Path(a.nen) if a.nen else None)
+    _print({"still": str(png)})
+    return 0
+
+
+def cmd_dung_thu(a) -> int:
+    from .testing.trial import run
+    r = run(Path(a.folder), a.bai.upper())
+    _print(r)
+    return 0 if r["ok"] else 2
 
 
 def cmd_mo(a) -> int:
@@ -293,10 +410,24 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_kiem)
     s = sub.add_parser("xem-thu")
     s.add_argument("folder")
-    s.add_argument("--tu", required=True)
+    s.add_argument("--tu")
     s.add_argument("--den")
     s.add_argument("--mau")
+    s.add_argument("--co-giong", action="store_true", help="tiếng là bản có giọng (cho người nghe duyệt)")
+    s.add_argument("--canh-bao", type=int, nargs="?", const=3, default=0, help="xem thử N vùng cảnh báo nặng nhất (mặc định 3)")
     s.set_defaults(fn=cmd_xem_thu)
+    s = sub.add_parser("duyet-nghe", help="ghi ý kiến người nghe (tách khỏi kiểm máy)")
+    s.add_argument("folder")
+    s.add_argument("--nguoi", required=True)
+    s.add_argument("--chua-dat", action="store_true")
+    s.add_argument("--ghi-chu")
+    s.set_defaults(fn=cmd_duyet_nghe)
+    s = sub.add_parser("neo-doan", help="neo một tiếng tại một giờ; phần còn lại của đoạn dời theo")
+    s.add_argument("folder")
+    s.add_argument("tieng", help="ID tiếng, ví dụ L17T01")
+    s.add_argument("luc", help="giờ mới, ví dụ 1:38.545")
+    s.add_argument("--het-bai", action="store_true", help="dời cả phần sau tới hết bài (không chỉ hết đoạn)")
+    s.set_defaults(fn=cmd_neo_doan)
     s = sub.add_parser("xuat")
     s.add_argument("folder")
     s.add_argument("--hat-mau", action="store_true")
@@ -330,12 +461,37 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("folder")
     s.add_argument("--giay", type=int, default=None, help="chỉ giữ các câu trong chừng ấy giây đầu")
     s.add_argument("--hat-giong", type=int, default=7)
+    s.add_argument("--bai", type=int, default=1, choices=(1, 2), help="1: bài 5 phút, 2: bài ngắn hơn, lời khác")
     s.set_defaults(fn=cmd_bai_thu)
     s = sub.add_parser("cham")
     s.add_argument("gold")
     s.add_argument("pred")
     s.add_argument("--tho", action="store_true", help="đọc JSON nguyên dạng, không chuyển phiên bản")
     s.set_defaults(fn=cmd_cham)
+    s = sub.add_parser("mau-kenh", help="tạo mẫu kênh từ một mẫu gốc (màu, chữ thương hiệu) và ảnh xem mẫu")
+    s.add_argument("folder", help="thư mục mau/ (của dự án hoặc thư mục chứa các dự án của kênh)")
+    s.add_argument("id")
+    s.add_argument("--dua-tren", default="moon-v1")
+    s.add_argument("--ten")
+    s.add_argument("--ghi-chu")
+    s.add_argument("--chu-thuong-hieu", help="chữ góc trên, chỉ chữ thường")
+    s.add_argument("--chu-nhac-dao", help="chữ hiện lúc nhạc dạo")
+    s.add_argument("--mau-da-hat", help="#RRGGBB")
+    s.add_argument("--mau-chua-hat", help="#RRGGBB")
+    s.add_argument("--mau-vien", help="#RRGGBB")
+    s.add_argument("--mau-cham", help="#RRGGBB chấm báo vào")
+    s.add_argument("--nen", help="ảnh nền cho ảnh xem mẫu")
+    s.set_defaults(fn=cmd_mau_kenh)
+    s = sub.add_parser("xem-mau", help="ảnh xem một mẫu")
+    s.add_argument("id")
+    s.add_argument("ra")
+    s.add_argument("--thu-muc")
+    s.add_argument("--nen")
+    s.set_defaults(fn=cmd_xem_mau)
+    s = sub.add_parser("dung-thu", help="K3: dựng thử trọn bài (bài thử, bộ mẫu), ghi biên bản lỗi và thời gian")
+    s.add_argument("folder")
+    s.add_argument("--bai", default="ABCD")
+    s.set_defaults(fn=cmd_dung_thu)
     s = sub.add_parser("mo")
     s.add_argument("--cong", type=int, default=8765)
     s.add_argument("--khong-mo-trinh-duyet", action="store_true")

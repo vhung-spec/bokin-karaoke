@@ -7,6 +7,8 @@ split the line; the sweep is never started early so the eye can keep up.
 from __future__ import annotations
 
 import json
+import math
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -31,9 +33,61 @@ def template_path(name: str, extra_dirs: list[Path] | None = None) -> Path:
     raise LayoutError(f"không có mẫu hiển thị '{name}'")
 
 
+def template_dirs(project_dir: Path) -> list[Path]:
+    """Where a project's templates are looked for, nearest first: its own mau/, then mau/ of the two folders above
+    (a channel's templates kept once for all its songs), then the app's own."""
+    d = Path(project_dir)
+    return [d / "mau", d.parent / "mau", d.parent.parent / "mau"]
+
+
+CHANNEL_TEXT = ("brand", "interlude")  # parts whose "text" a channel's template may set (plain words only)
+CHANNEL_KEYS = {"id", "name", "note", "base", "brand", "interlude", "colors", "logo", "title", "label", "rows"}
+
+
+def ass_colour(rgb: str, alpha: str = "00") -> str:
+    """#RRGGBB to an ASS colour &HAABBGGRR"""
+    m = re.fullmatch(r"#?([0-9A-Fa-f]{6})", str(rgb or ""))
+    if not m:
+        raise LayoutError(f"màu {rgb!r}: ghi dạng #RRGGBB")
+    h = m[1].upper()
+    return f"&H{alpha}{h[4:6]}{h[2:4]}{h[0:2]}"
+
+
+def _recolour(style: str, primary: str | None, secondary: str | None, outline: str | None) -> str:
+    head, _, body = style.partition(":")
+    f = body.strip().split(",")
+    for i, c in ((3, primary), (4, secondary), (5, outline)):
+        if c:
+            f[i] = ass_colour(c, f[i][2:4] if f[i].upper().startswith("&H") and len(f[i]) == 10 else "00")
+    return f"{head}: " + ",".join(f)
+
+
+def check_channel(t: dict) -> None:
+    """A channel's template changes a base template; it may not carry ASS commands in its words"""
+    extra = set(t) - CHANNEL_KEYS
+    if extra:
+        raise LayoutError(f"mẫu kênh có mục không cho phép: {', '.join(sorted(extra))}")
+    for k in CHANNEL_TEXT:
+        v = (t.get(k) or {}).get("text") if isinstance(t.get(k), dict) else None
+        if v is not None and (not isinstance(v, str) or any(c in v for c in "{}\\\n\r") or len(v) > 60):
+            raise LayoutError(f"chữ '{k}' của mẫu kênh: chỉ chữ thường, không ngoặc nhọn hay gạch chéo, tối đa 60 ký tự")
+    for k in ("name", "note"):
+        if k in t and (not isinstance(t[k], str) or len(t[k]) > 200):
+            raise LayoutError(f"{k} của mẫu kênh không hợp lệ")
+    if "id" in t and not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", str(t["id"])):
+        raise LayoutError("id mẫu kênh: chữ thường không dấu, số, gạch ngang")
+    for k, v in (t.get("colors") or {}).items():
+        if k not in ("sung", "unsung", "outline", "cue"):
+            raise LayoutError(f"màu không rõ {k!r}: sung, unsung, outline, cue")
+        ass_colour(v)
+
+
 def load_template(name: str, extra_dirs: list[Path] | None = None) -> dict:
     t = json.loads(template_path(name, extra_dirs).read_text(encoding="utf-8"))
     if "base" in t:  # a channel's template: a base template and what it changes
+        check_channel(t)
+        if t["base"] == name:
+            raise LayoutError(f"mẫu '{name}' dựa trên chính nó")
         base = load_template(t["base"], extra_dirs)
         for k, v in t.items():
             if k in ("base",):
@@ -42,7 +96,15 @@ def load_template(name: str, extra_dirs: list[Path] | None = None) -> dict:
                 base[k] = {**base[k], **v}
             else:
                 base[k] = v
+        base["based_on"] = t["base"]
         t = base
+    c = t.get("colors")
+    if c:
+        song = t["song"]["style"]
+        t["styles"] = [_recolour(st, c.get("sung"), c.get("unsung"), c.get("outline"))
+                       if st.split(":", 1)[1].strip().startswith(song + ",") else st for st in t["styles"]]
+        if c.get("cue") or c.get("sung"):
+            t["countin"] = {**t["countin"], "on": "&H" + ass_colour(c.get("cue") or c.get("sung"))[4:] + "&"}
     return t
 
 
@@ -209,10 +271,10 @@ def derive(p: dict, template: dict, fonts_dir: Path | None = None) -> Layout:
         if row["align"] == "center":
             lo, hi = left_edge + lp.width / 2, right_edge - lp.width / 2
             lp.x = int(round(min(max(row["x"], lo), hi))) if lo <= hi else int(W / 2)
-        elif row["align"] == "left":
-            lp.x = int(max(row["x"], left_edge))
+        elif row["align"] == "left":  # a long line moves left from its anchor rather than past the right edge
+            lp.x = int(max(left_edge, min(row["x"], right_edge - lp.width)))
         else:
-            lp.x = int(min(row["x"], right_edge))
+            lp.x = int(min(right_edge, math.ceil(max(row["x"], left_edge + lp.width))))
         missing = fm.missing("".join(t["text"] for t in line["tokens"]))
         if missing:
             lp.errors.append("phông thiếu chữ: " + " ".join(f"{c!r} (U+{ord(c):04X})" for c in missing))

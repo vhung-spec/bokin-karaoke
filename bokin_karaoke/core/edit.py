@@ -16,7 +16,8 @@ class EditError(ValueError):
 
 
 TIME_OPS = {"set_token", "shift", "stretch", "split_token", "merge_tokens", "split_line", "merge_lines", "edit_line_text",
-            "set_countin", "set_beats", "fill_ends", "set_line", "apply_proposal", "delete_line", "insert_line", "lock"}
+            "set_countin", "set_beats", "fill_ends", "set_line", "apply_proposal", "delete_line", "insert_line", "lock",
+            "anchor_section"}
 
 
 def _ms(v, what: str, duration: int | None, allow_none: bool = True):
@@ -483,7 +484,95 @@ def op_apply_proposal(p: dict, op: dict):
     return [f"nhận {applied} đề xuất, bỏ {len(skipped)}"] + skipped[:20]
 
 
+def op_listen(p: dict, op: dict):
+    """A listener's verdict on the current timing (not a timing change): who, ok or not, a note"""
+    by = nfc(str(op.get("by") or "")).strip()
+    note = nfc(str(op.get("note") or "")).strip()
+    if not by:
+        raise EditError("cần tên người nghe")
+    if len(by) > 80 or len(note) > 500:
+        raise EditError("tên hoặc ghi chú quá dài")
+    for v, what in ((by, "tên"), (note, "ghi chú")):
+        if v:
+            try:
+                safe_text(v, what)
+            except TextError as e:
+                raise EditError(str(e)) from None
+    from .model import now_iso
+    rec = {"ok": bool(op.get("ok")), "by": by, "note": note, "at": now_iso(), "revision": int(p.get("revision", 0)) + 1,
+           "timing_revision": p.get("timing_revision"),
+           "backing_sha256": (p.get("assets", {}).get("backing") or {}).get("sha256")}
+    p["listening"] = rec
+    p.setdefault("listening_log", []).append(rec)
+    return ["đã ghi: " + ("đạt" if rec["ok"] else "chưa đạt") + " (" + by + ")"]
+
+
+def op_anchor_section(p: dict, op: dict):
+    """Section anchor: this syllable starts at start_ms and the rest of its section (the same sung pass) moves by the same
+    amount; with to_end, everything after it too. For imported times that are off by a fixed amount from some point (an
+    interlude made longer, another edit of the backing)."""
+    idx = token_index(p)
+    tid = op.get("id")
+    if tid not in idx:
+        raise EditError(f"không có tiếng {tid!r}")
+    line, t = idx[tid]
+    new = _ms(op.get("start_ms"), tid, p.get("duration_ms"), allow_none=False)
+    if t.get("start_ms") is None:
+        raise EditError(f"'{t['text']}' chưa có đầu: bấm mốc trước rồi mới neo")
+    d = new - t["start_ms"]
+    if d == 0:
+        return ["không đổi"]
+    sec = line.get("section_id")
+    lines = p["lines"]
+    li = next(i for i, x in enumerate(lines) if x["id"] == line["id"])
+    span_lines = [line]
+    for x in lines[li + 1:]:
+        if not op.get("to_end") and (x.get("section_id") != sec or sec is None):
+            break
+        span_lines.append(x)
+    moving = []
+    for x in span_lines:
+        for k in x["tokens"]:
+            if x is line and line["tokens"].index(k) < line["tokens"].index(t):
+                continue
+            moving.append(k)
+    locked = [k for k in moving if k.get("locked")]
+    if locked:
+        raise EditError(f"'{locked[0]['text']}' ({locked[0]['id']}) đã khóa trong đoạn: mở khóa hoặc neo sau tiếng đó")
+    ids = {k["id"] for k in moving}
+    before, after = _neighbours(p, ids)
+    timed = [k for k in moving if k.get("start_ms") is not None or k.get("end_ms") is not None]
+    lo = min(v for k in timed for v in (k.get("start_ms"), k.get("end_ms")) if v is not None) + d
+    hi = max(v for k in timed for v in (k.get("start_ms"), k.get("end_ms")) if v is not None) + d
+    n = p.get("duration_ms") or 10**9
+    if lo < 0 or hi > n:
+        raise EditError("dời ra ngoài bài")
+    if before is not None and before.get("end_ms") is not None and lo < before["end_ms"]:
+        raise EditError(f"chạm tiếng trước '{before['text']}' ({before['end_ms']} ms)")
+    if after is not None and after.get("start_ms") is not None and hi > after["start_ms"]:
+        raise EditError(f"chạm tiếng sau đoạn '{after['text']}' ({after['start_ms']} ms)")
+    for k in timed:
+        for f in ("start_ms", "end_ms"):
+            if k.get(f) is not None:
+                k[f] += d
+        k["source"] = "manual"
+        k["review_reasons"] = [r for r in k.get("review_reasons", []) if not r.startswith("lệch neo")]
+    for x in span_lines:
+        for f in ("show_ms", "hide_ms"):
+            if x.get(f) is not None:
+                x[f] = max(0, x[f] + d)
+    moved = {k["id"] for k in timed}
+    entered = {x["id"] for x in span_lines if x["tokens"] and x["tokens"][0]["id"] in moved}
+    for c in p.get("countins", []):  # a hand-placed count-in goes with its line's entry
+        if c.get("line_id") in entered:
+            c["ticks_ms"] = [v + d for v in c.get("ticks_ms", [])]
+            if c.get("entry_ms") is not None:
+                c["entry_ms"] += d
+    return [f"neo {'tới hết bài' if op.get('to_end') else 'đoạn'}: dời {len(moved)} tiếng {d:+d} ms"]
+
+
 OPS = {
+    "listen": op_listen, "anchor_section": op_anchor_section,
     "set_token": op_set_token, "lock": op_lock, "shift": op_shift, "stretch": op_stretch, "split_token": op_split_token,
     "merge_tokens": op_merge_tokens, "split_line": op_split_line, "merge_lines": op_merge_lines, "set_line": op_set_line,
     "edit_line_text": op_edit_line_text, "delete_line": op_delete_line, "insert_line": op_insert_line,

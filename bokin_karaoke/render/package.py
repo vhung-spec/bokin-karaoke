@@ -29,8 +29,8 @@ from pathlib import Path
 from .. import __version__
 from ..core import model
 from ..core.ass import clock
-from ..core.layout import FONTS, derive, load_template
-from ..core.validate import check, errors, riskiest
+from ..core.layout import FONTS, derive, load_template, template_dirs
+from ..core.validate import check, errors, riskiest, status
 from ..importers.assets import AssetError, verify
 from ..media.probe import ffmpeg_info, sha256_file
 from .video import Inputs, RenderError, loop_seam, measure_text, remux_with_audio, render_karaoke, verify_mp4
@@ -106,7 +106,7 @@ def qc_report(p: dict, template: dict, job_dir: Path, *, official: bool, fonts_d
                                  lp.show_ms))
     shutil.rmtree(job_dir / "measure", ignore_errors=True)
     errs = errors(issues)
-    return {"official": official, "ok": not errs, "errors": len(errs),
+    return {"official": official, "ok": not errs, "errors": len(errs), "status": status(p, issues),
             "warnings": sum(1 for i in issues if i.level == "warning"),
             "riskiest": riskiest(issues), "issues": [i.as_dict() for i in issues], "drawn": drawn,
             "layout": layout.as_dict()}
@@ -124,7 +124,7 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
     project_dir = Path(project_dir)
     p = model.load(project_dir / "project.json")
     job_id = job_id or time.strftime("%Y%m%d-%H%M%S")
-    template = load_template(template_name or p.get("template") or "moon-v1", [project_dir / "mau"])
+    template = load_template(template_name or p.get("template") or "moon-v1", template_dirs(project_dir))
     out_root = Path(out_root or project_dir / "xuat")
     final = out_root / folder_name(p, job_id)
     if final.exists():
@@ -171,6 +171,20 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
             raise ExportError(f"thời lượng dự án {p['duration_ms']} ms khác nhạc đệm {a['duration_ms']} ms")
         if a.get("approved") is False:
             qc["issues"].append(_issue("warning", "asset", "backing", "nhạc đệm chưa được đánh dấu là bản đã duyệt").as_dict())
+        off = 0
+        if with_guide:  # before the long render: a voice of another cut or take is refused at once
+            sync = (p.get("sync") or {}).get("mix")
+            c = (sync or {}).get("check") or {}
+            same = sync and c.get("other_sha256") == p["assets"]["mix"].get("sha256") and \
+                c.get("ref_sha256") == p["assets"]["backing"].get("sha256")
+            if not same:
+                from ..importers.assets import check_sync
+                sync = check_sync(p, project_dir, roles=("mix",)).get("mix")
+                c = sync["check"] if sync else {}
+            if not sync or not c.get("ok"):
+                raise ExportError("bản có giọng chưa khớp nhạc đệm (khác phiên bản hoặc khác gốc thời gian): "
+                                  + (c.get("message") or "chưa kiểm được") + "; không dựng bản hát mẫu")
+            off = int(sync.get("offset_ms") or 0)
         seam = loop_seam(bg) if bg is not None else None
         if seam and seam["jump"] and seam["duration_ms"] < p["duration_ms"]:
             qc["issues"].append(_issue("warning", "background", "background",
@@ -201,18 +215,6 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
         commands = {"karaoke.mp4": res.command}
         if with_guide and mix is not None:
             log("4b/5 dựng hat_mau.mp4 (cùng hình, tiếng là bản có giọng đã duyệt)…")
-            sync = (p.get("sync") or {}).get("mix")
-            c = (sync or {}).get("check") or {}
-            same = sync and c.get("other_sha256") == p["assets"]["mix"].get("sha256") and \
-                c.get("ref_sha256") == p["assets"]["backing"].get("sha256")
-            if not same:
-                from ..importers.assets import check_sync
-                sync = check_sync(snap, project_dir, roles=("mix",)).get("mix")
-                c = sync["check"] if sync else {}
-            if not sync or not c.get("ok"):
-                raise ExportError("bản có giọng chưa khớp nhạc đệm (khác phiên bản hoặc khác gốc thời gian): "
-                                  + (c.get("message") or "chưa kiểm được") + "; không dựng bản hát mẫu")
-            off = int(sync.get("offset_ms") or 0)
             cmd = remux_with_audio(tmp / "karaoke.mp4", mix, tmp / "hat_mau.mp4", p["duration_ms"], off)
             v2 = verify_mp4(tmp / "hat_mau.mp4", p["duration_ms"], audio_ref=mix, ref_offset_ms=off,
                             others={"backing": backing})
@@ -241,6 +243,7 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
         manifest = {
             "schema": 1, "kind": "bokin-karaoke-export", "job_id": job_id, "folder": final.name,
             "made_at": model.now_iso(), "official": official,
+            "status": {"technical": qc["status"]["technical"]["text"], "listening": qc["status"]["listening"]},
             "project": {"project_id": p["project_id"], "revision": p["revision"], "timing_revision": p.get("timing_revision"),
                         "title": p.get("title"), "key_label": p.get("key_label"), "song": p.get("song"),
                         "duration_ms": p["duration_ms"]},
@@ -265,13 +268,61 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
         raise
 
 
+AUDIO_NAMES = {"backing": "", "mix": "CÓ GIỌNG", "vocal_guide": "GIỌNG"}
+
+
+def preview_audio(p: dict, project_dir: Path, audio: str) -> Path:
+    """The sound of a preview: the backing (as the export), or for a listener the voiced mix or the guide voice, only when
+    it was checked to be on the backing's clock (a voice that is off would make right times sound wrong)."""
+    if audio == "backing":
+        f = verify(p, "backing", project_dir)
+        if f is None:
+            raise ExportError("chưa chọn nhạc đệm xuất")
+        return f
+    if audio not in AUDIO_NAMES:
+        raise ExportError(f"nguồn tiếng không rõ {audio!r}")
+    f = verify(p, audio, project_dir)
+    if f is None:
+        raise ExportError(f"dự án chưa có {'bản có giọng' if audio == 'mix' else 'giọng'}")
+    role, total = audio, 0
+    while role != "backing":  # the chain of checks back to the backing (the guide voice is checked against the mix)
+        sync = (p.get("sync") or {}).get(role) or {}
+        c = sync.get("check") or {}
+        rec = p["assets"].get(role) or {}
+        name = {"mix": "bản có giọng", "vocal_guide": "giọng"}.get(role, role)
+        if not c or sync.get("against") not in ("backing", "mix") or sync.get("against") == role:
+            raise ExportError(f"{name} chưa được kiểm khớp nhạc đệm: kiểm đồng bộ trước")
+        if c.get("other_sha256") != rec.get("sha256"):
+            raise ExportError(f"{name} đã đổi tệp sau lần kiểm đồng bộ: kiểm lại")
+        if not c.get("ok"):
+            raise ExportError(f"{name} không khớp nhạc đệm này ({c.get('message')}): xem thử bằng nhạc đệm, "
+                              "hoặc xuất lại bản có giọng theo đúng nhạc đệm")
+        total += int(sync.get("offset_ms") or 0)
+        role = sync["against"]
+    if abs(total) > 2:
+        raise ExportError(f"tiếng có giọng lệch nhạc đệm {total} ms: chưa xem thử có giọng được")
+    return f
+
+
+def warning_spots(p: dict, template: dict, k: int = 3) -> list[dict]:
+    """The k stretches most worth a listener's ear (official checks), each as a 12-20 s preview window"""
+    lay = derive(p, template)
+    spots = []
+    for g in riskiest(check(p, official=True, template=template, layout=lay), k=k):
+        a = max(0, g["start_ms"] - 3000)
+        b = min(p["duration_ms"], max(g["end_ms"] + 4000, a + 12000), a + 20000)
+        spots.append({**g, "from_ms": a, "to_ms": b})
+    return spots
+
+
 def preview(project_dir: Path, start_ms: int, end_ms: int, *, job_id: str | None = None, template_name: str | None = None,
-            fonts_dir: Path | None = None, on_progress=None, should_stop=None, out_dir: Path | None = None) -> dict:
+            fonts_dir: Path | None = None, on_progress=None, should_stop=None, out_dir: Path | None = None,
+            audio: str = "backing") -> dict:
     """A 10-20 s clip with the same ASS compiler, fonts and filters as the final file (lines not timed yet are left out),
-    labelled with the revision it shows."""
+    labelled with the revision it shows. audio "mix" (or "vocal_guide"): the same picture with the voice, for a listener."""
     project_dir = Path(project_dir)
     p = model.load(project_dir / "project.json")
-    template = load_template(template_name or p.get("template") or "moon-v1", [project_dir / "mau"])
+    template = load_template(template_name or p.get("template") or "moon-v1", template_dirs(project_dir))
     start_ms = max(0, int(start_ms))
     end_ms = min(int(end_ms), p["duration_ms"])
     if end_ms - start_ms < 1000:
@@ -282,17 +333,22 @@ def preview(project_dir: Path, start_ms: int, end_ms: int, *, job_id: str | None
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     try:
-        backing = verify(p, "backing", project_dir)
-        bg = verify(p, "background", project_dir)
-        logo = verify(p, "logo", project_dir)
-        name = f"xem-thu_r{p['revision']}_{start_ms // 1000:04d}-{end_ms // 1000:04d}_{template['id']}_{job_id}.mp4"
-        label = f"XEM THỬ · bản {p['revision']} · căn {p.get('timing_revision')} · {template['id']}"
+        try:
+            backing = preview_audio(p, project_dir, audio)
+            bg = verify(p, "background", project_dir)
+            logo = verify(p, "logo", project_dir)
+        except AssetError as e:
+            raise ExportError(str(e)) from None
+        tag = {"backing": "", "mix": "_co-giong", "vocal_guide": "_giong"}[audio]
+        name = f"xem-thu_r{p['revision']}_{start_ms // 1000:04d}-{end_ms // 1000:04d}_{template['id']}{tag}_{job_id}.mp4"
+        label = f"XEM THỬ{' ' + AUDIO_NAMES[audio] if AUDIO_NAMES[audio] else ''} · bản {p['revision']} · " \
+                f"căn {p.get('timing_revision')} · {template['id']}"
         res = render_karaoke(p, Inputs(backing, bg, logo), work / name, work, template, fonts_dir=fonts_dir,
                              clip=(start_ms, end_ms), label=label, crf=20, on_progress=on_progress, should_stop=should_stop,
                              skip_untimed=True)
         checks = verify_mp4(work / name, end_ms - start_ms, audio_ref=backing, ref_start_ms=start_ms)
         os.replace(work / name, out_dir / name)
-        return {"file": str(out_dir / name), "name": name, "revision": p["revision"],
+        return {"file": str(out_dir / name), "name": name, "revision": p["revision"], "audio": audio,
                 "timing_revision": p.get("timing_revision"), "start_ms": start_ms, "end_ms": end_ms, "checks": checks,
                 "seconds": res.seconds, "missing_glyphs": res.missing_glyphs}
     finally:
