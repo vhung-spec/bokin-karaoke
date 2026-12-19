@@ -205,6 +205,8 @@ def test_pack_makes_a_zip_and_never_overwrites(tmp_path):
         man = json.loads(f.read(f"{top}/goi.json"))
         assert f"{top}/GIAY-PHEP.md" in names and f"{top}/bokin_karaoke/cli.py" in names
         assert f"{top}/fonts/NOTICE_Noto.txt" in names
+        lock = f.read(f"{top}/requirements-khoa.txt").decode("utf-8")
+        assert all(f"{r['thu_vien']}=={r['phien_ban']}" in lock for r in man["licences"])
         assert not any(n.endswith("CLAUDE.md") or "/.venv" in n or n.endswith(".safetensors") for n in names)
     assert man["version"] and man["licences"] and len(man["files"]) == r["files"]
     assert not list((tmp_path / "goi").glob(".tmp-*"))

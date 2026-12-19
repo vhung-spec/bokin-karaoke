@@ -13,7 +13,8 @@ dùng `.venv/bin/python`.
 
 Ra `bokin-karaoke-<phiên bản>-<giờ>.zip`, trong đó có:
 
-- `GIAY-PHEP.md`: giấy phép từng thư viện Python mà `requirements.txt` kéo theo (chỉ nhận MIT, BSD, Apache-2.0, PSF,
+- `GIAY-PHEP.md` và `requirements-khoa.txt`: giấy phép và phiên bản đúng của từng thư viện Python mà
+  `requirements.txt` kéo theo (chỉ nhận MIT, BSD, Apache-2.0, PSF,
   ISC, Zlib, CC0, HPND, MPL-2.0; thư viện khác hoặc không rõ giấy phép thì **dừng, không đóng gói**), và phần ngoài gói
   (FFmpeg, phông Noto, mô hình căn).
 - `goi.json`: phiên bản, commit, mã băm từng tệp.
@@ -32,8 +33,11 @@ Ra `bokin-karaoke-<phiên bản>-<giờ>.zip`, trong đó có:
    ```
 
    ```bash
-   .venv\Scripts\python -m pip install -r requirements.txt
+   .venv\Scripts\python -m pip install -r requirements-khoa.txt
    ```
+
+   `requirements-khoa.txt` (chỉ có trong gói) ghi đúng phiên bản các thư viện đã được kiểm giấy phép lúc đóng gói;
+   `requirements.txt` cho phép bản mới hơn, giấy phép của bản mới chưa được kiểm.
 
    ```bash
    .venv\Scripts\python -m bokin_karaoke kiem-may

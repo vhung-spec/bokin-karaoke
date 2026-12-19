@@ -3,7 +3,8 @@
 What goes in: the files tracked by git (the app, templates, fonts, docs, tests and the owner's starter kit used by the
 self-checks), a GIAY-PHEP.md made from the check, and goi.json (version, commit, sha256 of every file). What never
 goes in: virtual environments, model weights, projects, audio of real songs, session notes. Python libraries are not
-packed: pip installs them from requirements.txt, and the check covers exactly the libraries those requirements pull in.
+packed: pip installs them from requirements-khoa.txt, written here with exactly the versions whose licences were
+checked (all the libraries requirements.txt pulls in).
 """
 
 from __future__ import annotations
@@ -185,6 +186,10 @@ def pack(out_dir: Path, root: Path = ROOT, log=print) -> dict:
             z.writestr(f"{name}/{rel}", data)
         text = licence_md(rows)
         z.writestr(f"{name}/GIAY-PHEP.md", text)
+        # the exact versions whose licences were checked: installing from this gets those, not newer ones
+        lock = ["# Đúng các phiên bản đã kiểm giấy phép khi đóng gói (pip install -r requirements-khoa.txt)"]
+        lock += [f"{r['thu_vien']}=={r['phien_ban']}" for r in rows]
+        z.writestr(f"{name}/requirements-khoa.txt", "\n".join(lock) + "\n")
         manifest = {"app": "BOKIN Karaoke Studio", "version": __version__, "commit": _commit(root), "packed_at": stamp,
                     "python": ">=3.11", "packed_with": sys.version.split()[0], "licences": rows, "external": EXTERNAL,
                     "files": listing}

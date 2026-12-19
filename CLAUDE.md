@@ -46,7 +46,8 @@
   <lô> <số> <lần>`) giữ khóa riêng của việc: khôi phục đợi việc còn sống, xếp lại việc đã chết và xóa `.tmp-*-lo<số>`;
   việc nhớ `project_id` (thư mục giờ là bài khác thì lỗi). `chay-lai` chỉ việc lỗi/hủy. `testing/batch_trial.py`: lệnh
   `lo-thu`. `pack.py`: `dong-goi` (giấy phép các thư viện `RUNTIME` kéo theo, chỉ nhận `ALLOWED`; tệp theo `git
-  ls-files` trừ `LEFT_OUT`; từ chối trọng số, tệp > 50 MB, khóa, phông thiếu giấy phép; `GIAY-PHEP.md`, `goi.json`).
+  ls-files` trừ `LEFT_OUT`; từ chối trọng số, tệp > 50 MB, khóa, phông thiếu giấy phép; `GIAY-PHEP.md`, `goi.json`,
+  `requirements-khoa.txt` đúng phiên bản đã kiểm).
   Bàn giao, nâng cấp: `docs/ban-giao.md`.
 - `bokin_karaoke/testing/synth.py`: bài thử tổng hợp có đáp án (lời tự viết; `variant` 2 là bài thứ hai;
   `make_release` dựng bản duyệt giả; `spoken=True` giọng đọc espeak-ng cho K4). `trial.py`: lệnh `dung-thu` (K3, bài A–D, `bien-ban.md`).
