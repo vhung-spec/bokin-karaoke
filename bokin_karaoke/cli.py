@@ -30,7 +30,14 @@
   python -m bokin_karaoke chot-chuan <thư mục dự án> --nguoi "Tên" [--tham-do]   khóa bản chuẩn (chỉ tiếng đã khóa)
   python -m bokin_karaoke do-can <thư mục dự án> [--cach M1,duoi,whisper-base] [--du-doan M0=<dự án bấm tay>]
   python -m bokin_karaoke so-sanh <thư mục dự án> [--cach M1,duoi]   đoạn so sánh cho người nghe
-  python -m bokin_karaoke lo them|chay|xem|chay-lai ...   hàng đợi dựng hàng loạt (K5)
+  K5, dựng hàng loạt (hàng đợi trên đĩa, từng việc một, khôi phục sau khi tắt giữa chừng):
+  python -m bokin_karaoke lo them <thư mục lô> <dự án> [<dự án> ...] [--hat-mau] [--mau ...] [--ra ...]
+  python -m bokin_karaoke lo chay <thư mục lô>          chạy hết hàng chờ; việc lỗi không chặn việc khác
+  python -m bokin_karaoke lo xem <thư mục lô>
+  python -m bokin_karaoke lo chay-lai <thư mục lô> [số việc ...]   mặc định: mọi việc lỗi
+  python -m bokin_karaoke lo huy <thư mục lô> <số việc> ...
+  python -m bokin_karaoke lo-thu <thư mục ra>          dựng thử lô (10 bài tổng hợp, một việc sai có chủ ý)
+  python -m bokin_karaoke dong-goi <thư mục ra>        kiểm giấy phép rồi đóng gói app (zip)
 """
 
 from __future__ import annotations
@@ -539,6 +546,24 @@ def cmd_lo(a) -> int:
     return batch.cli(a)
 
 
+def cmd_dong_goi(a) -> int:
+    from . import pack
+    try:
+        r = pack.pack(Path(a.folder), log=_log)
+    except pack.PackError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    _print(r)
+    return 0
+
+
+def cmd_lo_thu(a) -> int:
+    from .testing import batch_trial
+    r = batch_trial.run(Path(a.folder), seconds=a.giay, kill=not a.khong_tat, log=_log)
+    _print(r["tom_tat"])
+    return 0 if r["tom_tat"]["dat"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="bokin_karaoke", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -713,12 +738,23 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--nhac-dem", action="store_true", help="tiếng là nhạc đệm (mặc định: bản có giọng)")
     s.add_argument("--mo-hinh")
     s.set_defaults(fn=cmd_so_sanh)
-    s = sub.add_parser("lo")
+    s = sub.add_parser("lo", help="hàng đợi dựng hàng loạt: them <lô> <dự án>..., chay <lô>, xem <lô>, chay-lai <lô> [số việc], huy <lô> <số việc>")
     s.add_argument("lenh", choices=("them", "chay", "xem", "chay-lai", "huy"))
-    s.add_argument("args", nargs="*")
-    s.add_argument("--hang-doi", default=None)
-    s.add_argument("--hat-mau", action="store_true")
+    s.add_argument("args", nargs="*", help="thư mục lô, rồi thư mục dự án (them) hoặc số việc (chay-lai, huy)")
+    s.add_argument("--hat-mau", action="store_true", help="them: xuất cả hat_mau.mp4")
+    s.add_argument("--mau", default=None, help="them: mẫu (mặc định: mẫu của dự án)")
+    s.add_argument("--ra", default=None, help="them: thư mục đầu ra (mặc định: xuat/ của dự án)")
+    s.add_argument("--toi-da", type=int, default=None, help="chay: số việc tối đa lượt này")
+    s.add_argument("--gio-toi-da", type=float, default=4.0, help="chay: giờ tối đa mỗi việc")
     s.set_defaults(fn=cmd_lo)
+    s = sub.add_parser("lo-thu", help="dựng thử lô 10 bài tổng hợp, một việc sai có chủ ý, tắt giữa chừng")
+    s.add_argument("folder")
+    s.add_argument("--giay", type=int, default=46)
+    s.add_argument("--khong-tat", action="store_true", help="không thử tắt giữa chừng")
+    s.set_defaults(fn=cmd_lo_thu)
+    s = sub.add_parser("dong-goi", help="kiểm giấy phép rồi đóng gói app thành tệp zip")
+    s.add_argument("folder")
+    s.set_defaults(fn=cmd_dong_goi)
     a = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")

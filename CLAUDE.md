@@ -41,6 +41,13 @@
   dòng). Kết quả và quyết định: `docs/can-tu-dong.md`. `.venv-ai/`, `models/` không vào git.
 - `store.py` còn ghi `history/import.json.gz` (mốc nhập, M1, không bao giờ dọn) và `history/log.jsonl` (giờ, bản, thao
   tác: phút thao tác). `media/sync.py`: tương quan thấp (≥ 0,15) mà ≥ 4 cửa sổ cùng lệch trong 10 ms thì nhận.
+- `bokin_karaoke/jobs/batch.py` (K5): lô là thư mục (`lo.db` SQLite có `meta.schema`, `lo.log`, `log/viec-N-lan-M.log`,
+  `khoa/`); một cửa sổ chạy mỗi lô (khóa `lo.lock`), mỗi việc một tiến trình (`python -m bokin_karaoke.jobs.batch _viec
+  <lô> <số> <lần>`) giữ khóa riêng của việc: khôi phục đợi việc còn sống, xếp lại việc đã chết và xóa `.tmp-*-lo<số>`;
+  việc nhớ `project_id` (thư mục giờ là bài khác thì lỗi). `chay-lai` chỉ việc lỗi/hủy. `testing/batch_trial.py`: lệnh
+  `lo-thu`. `pack.py`: `dong-goi` (giấy phép các thư viện `RUNTIME` kéo theo, chỉ nhận `ALLOWED`; tệp theo `git
+  ls-files` trừ `LEFT_OUT`; từ chối trọng số, tệp > 50 MB, khóa, phông thiếu giấy phép; `GIAY-PHEP.md`, `goi.json`).
+  Bàn giao, nâng cấp: `docs/ban-giao.md`.
 - `bokin_karaoke/testing/synth.py`: bài thử tổng hợp có đáp án (lời tự viết; `variant` 2 là bài thứ hai;
   `make_release` dựng bản duyệt giả; `spoken=True` giọng đọc espeak-ng cho K4). `trial.py`: lệnh `dung-thu` (K3, bài A–D, `bien-ban.md`).
 - `templates/`: `moon-v1` (như bộ mẫu), `tv-blue-v1`.

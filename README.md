@@ -5,7 +5,8 @@ trên máy, không cần GPU, không cần mạng, không gọi dịch vụ tr�
 
 Trạng thái: **K0–K3 xong về kỹ thuật** (xuất một bài bằng lệnh; màn biên tập bằng tai; nhập bản duyệt BOKIN, neo
 theo đoạn, mẫu kênh, xem thử vùng cảnh báo, dựng thử trọn bài). **K4** (đo căn tự động): công cụ đo và đề xuất xong, đã
-đo trên bài thử tổng hợp; chưa đo trên giọng hát thật. **Chờ người nghe**: chưa bài nào được nghe duyệt. K5 đang làm. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
+đo trên bài thử tổng hợp; chưa đo trên giọng hát thật. **K5** (dựng hàng loạt, đóng gói, bàn giao): xong, thử trên
+bài tổng hợp. **Chờ người nghe**: chưa bài nào được nghe duyệt. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
 
 ## Màn biên tập (dùng hằng ngày)
 
@@ -191,6 +192,28 @@ Ngưỡng máy đo (theo kế hoạch): phủ ≥ 98 %; đầu tiếng lệch tr
 cấu trúc (đảo thứ tự, nhảy chỗ > 3 s, đổi chữ). Nhóm nốt ngân ≥ 1500 ms báo riêng. Máy đo đạt **không** thay người
 nghe.
 
+## Dựng hàng loạt (K5)
+
+```bash
+.venv/bin/python -m bokin_karaoke lo them "Lo/thang-12" "Du an/Bai 1" "Du an/Bai 2" --hat-mau
+```
+
+```bash
+.venv/bin/python -m bokin_karaoke lo chay "Lo/thang-12"
+```
+
+Hàng đợi lưu trên đĩa (`lo.db` trong thư mục lô), dựng từng việc một, mỗi việc một tiến trình riêng. Việc lỗi ghi lý do
+và log, các việc khác vẫn chạy. Tắt giữa chừng thì chạy lại `lo chay`: việc dở dựng lại từ đầu, việc xong giữ nguyên.
+Sửa bài lỗi rồi `lo chay-lai "Lo/thang-12"` (chỉ việc lỗi) và `lo chay` lần nữa. `lo xem` xem trạng thái, `lo huy` hủy.
+Đóng gói, cài, nâng cấp, quay về bản cũ, nơi để log: `docs/ban-giao.md`.
+
+Dựng thử một lô 10 bài tổng hợp có một việc sai có chủ ý, tắt giữa chừng, sửa và chạy lại đúng việc lỗi (thư mục ra phải
+trống; ghi `bien-ban-lo.md`):
+
+```bash
+.venv/bin/python -m bokin_karaoke lo-thu /tmp/thu-lo
+```
+
 ## Bài thật
 
 Bản duyệt hiện có của bài thử thật chỉ có bản **có giọng**. Cần xuất **nhạc đệm không giọng** từ dự án phối nhạc
@@ -239,7 +262,9 @@ Playwright), `tests/test_k3.py` (bản duyệt: vai, lời, mốc, sửa tệp b
 hai trạng thái; xem thử có giọng; mẫu kênh; dòng dài không tràn; dựng thử C, D), `tests/test_k4.py` (căn tự động:
 CTC, cửa sổ, đuôi theo giọng, chấm, tệp chuẩn chỉ đọc, bảng đo, đề xuất không đè tiếng khóa hay đã sửa và không chồng
 nhau, mô hình chưa kiểm hoặc CC BY-NC bị từ chối, mô hình chạy tiến trình riêng, vượt RAM, thiếu thư viện, sai mã băm;
-mô hình giả, không tải gì). Gồm bộ mẫu Bến đò trăng (13 bài thử của
+mô hình giả, không tải gì), `tests/test_k5.py` (lô: trạng thái, một cửa sổ chạy, lô của bản app mới hơn bị từ chối,
+việc lỗi không chặn lô và chỉ việc lỗi chạy lại, tắt cửa sổ chạy lô hoặc cả tiến trình dựng rồi khôi phục, thư mục giờ là
+bài khác; đóng gói: giấy phép, không trọng số, không khóa, không ghi đè). Gồm bộ mẫu Bến đò trăng (13 bài thử của
 bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:
 
 | Ca | Bài kiểm |
