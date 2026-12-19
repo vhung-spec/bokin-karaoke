@@ -1,0 +1,99 @@
+# K4: đo căn tự động
+
+Đo 19/12/2026 trên máy phiên làm việc (Linux, 4 CPU, không GPU, 15 GB RAM). **Chỉ có bài thử tổng hợp**: kết quả dưới
+đây là số máy đo, không phải bằng chứng căn giọng hát thật tốt hay xấu. Chưa đo trên giọng hát thật nào.
+
+## Hai bài thử
+
+Cả hai cùng lời tự viết, dài 5:12, 203 tiếng, có đáp án từng tiếng (mọi tiếng đã khóa: đáp án là tệp chuẩn), mốc nhập
+(M1) kiểu Suno có lỗi cố ý: đuôi nốt ngân bị cắt sớm.
+
+- **Bài đọc** (`bai-thu --noi`): giọng là tiếng đọc tiếng Việt của espeak-ng, đặt đúng chỗ đáp án. Dễ cho mô hình nhận
+  lời: giống lời nói, không ngân, không nhạc lẫn vào giọng.
+- **Bài ngân** (`bai-thu`): giọng là âm ngân tổng hợp có cao độ, không phải tiếng người. Đo phần không cần nghe ra
+  lời: đuôi nốt ngân, độ bền khi mô hình không nghe ra chữ.
+
+## Kết quả máy đo (cả bài)
+
+Ngưỡng của kế hoạch: phủ ≥ 98 %; đầu tiếng lệch trung vị ≤ 80 ms, p90 ≤ 180 ms; đuôi p90 ≤ 250 ms; không lỗi cấu trúc.
+"Riêng" là chỉ tiếng máy tự đưa ra (tiếng nó bỏ tính là thiếu); "+M1" là khi dùng thật: tiếng máy không đưa ra giữ mốc
+nhập.
+
+| Bài | Cách | Phủ % | Đầu p50 / p90 ms | Đuôi p90 ms | Ngân: đuôi p50 ms | Lỗi cấu trúc | Phải sửa /100 | Giây | RAM đỉnh MB | Máy đo |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Đọc | M1 (mốc nhập) | 100 | 31 / 60 | 48 | không có | 0 | 0 | | | đạt |
+| Đọc | duoi | 100 | 31 / 60 | 48 | không có | 0 | 0 | 0 | | đạt |
+| Đọc | whisper-base riêng | 97,5 | 61 / 360 | 426 | không có | 2 | 34 | 24 | 1 227 | chưa đạt |
+| Đọc | whisper-base+M1 | 100 | 61 / 349 | 416 | không có | 5 | 32 | | | chưa đạt |
+| Đọc | whisper-small riêng | 99,0 | 49 / 237 | 581 | không có | 0 | 43 | 54 | 2 197 | chưa đạt |
+| Đọc | dragonswing-vi riêng | 100 | 41 / 75 | 80 | không có | 0 | 1 | 27 | 1 565 | đạt |
+| Ngân | M1 (mốc nhập) | 100 | 33 / 60 | 639 | 808 (28 nốt) | 0 | 14 | | | chưa đạt: đuôi |
+| Ngân | duoi | 100 | 33 / 60 | 50 | 4 (28 nốt) | 0 | 1 | 0 | | đạt |
+| Ngân | whisper-base riêng | 1,0 | 796 / 1 561 | 83 | | 0 | 100 | 30 | 1 241 | chưa đạt |
+| Ngân | whisper-small riêng | 0,5 | 2 889 | 9 | | 0 | 100 | 95 | 2 182 | chưa đạt |
+| Ngân | dragonswing-vi riêng | 92,1 | 277 / 2 702 | 2 051 | | 14 | 58 | 28 | 1 556 | chưa đạt |
+| Ngân | dragonswing-vi+M1 | 100 | 56 / 2 299 | 1 884 | | 15 | 51 | | | chưa đạt |
+
+Đủ các dòng (cả whisper-small+M1, whisper-base+M1 trên bài ngân, tiếng trong 150 ms, độ lệch có dấu) nằm trong
+`benchmark.csv`; từng tiếng sai theo loại lỗi trong `benchmark-loi.csv`. Các tệp đó sinh ra khi chạy `do-can`, không
+commit (bài thử chạy lại được: `bai-thu`, `bai-thu --noi`).
+
+Đọc bảng:
+
+- **Mốc nhập (M1) đã đúng đầu tiếng** trên cả hai bài (p90 60 ms) vì bài thử được làm như vậy. Lỗi của nó là đuôi nốt
+  ngân: cắt sớm trung vị 808 ms. Bài thật của chủ có thể khác: phải đo bằng lượt thăm dò (bên dưới).
+- **duoi** (đuôi theo năng lượng giọng, không mô hình) sửa đúng lỗi đó: 28 nốt ngân, đuôi lệch trung vị còn 4 ms, phải
+  sửa từ 14 còn 1 tiếng trên 100. Không đụng đầu tiếng. Dưới 1 giây cả bài.
+- **Whisper** (base, small) căn lời nói kém hơn mốc nhập (p90 237–360 ms, đuôi 416–581 ms), và trên âm ngân gần như
+  không đưa ra gì (≤ 1 % tiếng). Whisper base còn đảo thứ tự 2 tiếng. Ghép đề xuất của nó với M1 làm tăng lỗi cấu trúc
+  (2 thành 5): trộn hai nguồn mốc là rủi ro.
+- **dragonswing-vi** (wav2vec2 CTC tiếng Việt) đạt ngưỡng trên lời đọc (p90 75 ms, đuôi p90 80 ms) nhưng trên âm ngân
+  không phải tiếng người thì bịa chỗ: 14 lỗi cấu trúc, đầu p90 2,7 s. Mô hình này học trên lời nói; **chưa biết** nó làm
+  gì với giọng hát bolero thật (ngân dài, luyến, rung, nhạc lẫn vào).
+
+## Quyết định (theo máy đo, chờ đo bài thật)
+
+| Cách | Quyết định | Lý do |
+|---|---|---|
+| M0 bấm tay | **giữ**, chưa đo | Cần người bấm: màn biên tập (T, giữ H) đã có; đo bằng `do-can --du-doan M0=<dự án bấm tay>`, phút thao tác từ nhật ký sửa. |
+| M1 mốc nhập | **giữ**, mặc định | Đầu tiếng tốt trên bài thử; lỗi chính là đuôi ngân. |
+| duoi | **giữ**, công cụ đề xuất | Sửa đúng lỗi đuôi ngân, nhanh, không mô hình. Vẫn chỉ đề xuất, người nghe rồi nhận. |
+| M2 whisper-base | **bỏ** | Kém mốc nhập cả trên lời đọc, đảo thứ tự. |
+| M2 whisper-small | **không bật**; giữ trong danh sách để thử lại trên bài thật | Kém mốc nhập; chậm (54–95 s), 2,2 GB. |
+| M3 dragonswing-vi | **ứng viên** cho câu thiếu mốc hoặc vùng cảnh báo, không bao giờ cả bài; không bật mặc định | Tốt trên lời đọc, bịa chỗ trên âm không phải tiếng người. Phải thử trên giọng hát thật trước khi dùng. |
+
+Không mô hình nào bật sẵn. Mọi kết quả máy chỉ là đề xuất; máy và mốc trước lệch quá 150 ms thì ghi lý do để nghe,
+không bao giờ lấy trung bình hai kết quả. Tiếng đã khóa không bao giờ bị đổi.
+
+## Khi thiếu RAM
+
+Đỉnh RAM đo được (tiến trình mô hình): whisper-base 1,2 GB, dragonswing-vi 1,6 GB, whisper-small 2,2 GB, cả ba dưới mốc
+5 GB của máy 7,8 GB. Mô hình chạy trong tiến trình riêng; app đọc RAM của tiến trình đó (và swap) và tắt nó khi vượt
+`--ram-toi-da` (mặc định 5000 MB): dự án giữ nguyên mốc nhập, người dùng sửa tay tiếp. Mô hình được tắt trước khi dựng
+video. Máy yếu: `--luong 1`, chỉ chạy `--pham-vi thieu` hoặc `canh-bao` (ít câu hơn), không dùng whisper-small;
+không có mô hình vẫn dùng được `duoi` và màn biên tập.
+
+## Mô hình đã thử: giấy phép và mã băm
+
+Người đọc giấy phép: Claude, phiên K4, 19/12/2026, theo thẻ mô hình và kho mã. **Chủ cần kiểm lại** trước khi dùng
+cho sản phẩm. App từ chối mô hình không có trong danh sách và trọng số CC BY-NC (`nguyenvulebinh/lyric-alignment`,
+`nguyenvulebinh/wav2vec2-base-vi-vlsp2020`).
+
+| Tên | Nguồn | Giấy phép | Tệp: sha256 |
+|---|---|---|---|
+| whisper-base | openai/whisper (base, đa ngôn ngữ), qua stable-ts (MIT) | MIT | `base.pt`: `ed3a0b6b1c0edf879ad9b11b1af5a0e6ab5db9205f891f668f8b0e6c6326e34e` |
+| whisper-small | openai/whisper (small, đa ngôn ngữ), qua stable-ts (MIT) | MIT | `small.pt`: `9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794` |
+| dragonswing-vi | huggingface.co/dragonSwing/wav2vec2-base-vietnamese, commit `2d658ec1a90820fee04e9d2edc3cf31ededa4886` | Apache-2.0 (thẻ mô hình) | `model.safetensors`: `b8e45e6f9c55f6e509f63e6d227fc1aa83f693eee9fdbbdbeb4760b62685551e`; `vocab.json`: `fafcf551cbf1637bfa545efa919d9f8f8a4dbdea917d245417da1448a5aef914`; `config.json`: `85ffdc597f44e3a7e867901db6c91b1977607a6ee4df1f1c00c9d0183a5b3a76` |
+
+Thư viện của môi trường mô hình (`.venv-ai`, không đóng gói cùng app): torch (BSD-3), stable-ts (MIT), openai-whisper
+(MIT), transformers (Apache-2.0), safetensors (Apache-2.0). Không dùng `torchaudio.functional.forced_align`: căn CTC
+viết riêng bằng numpy (`aligners/ctc.py`).
+
+## Việc còn lại (cần bài thật và người nghe)
+
+1. Trên bài thật đầu tiên của chủ (khi có nhạc đệm không giọng): `tham-do`, người nghe đặt và khóa mốc
+   đúng trong 4 đoạn, `chot-chuan --tham-do`, rồi
+   `do-can --cach M1,duoi,dragonswing-vi,whisper-small`. Bản giọng tách (vocal stem) cho kết quả tốt hơn bản có nhạc.
+2. Bấm tay (M0) cùng bài để có phút thao tác và độ lệch của người.
+3. Người nghe so các đoạn `so-sanh` (mỗi cách một video có giọng, tên ghi cách căn).
+4. Đổi quyết định trên chỉ khi số đo bài thật và tai người cùng xác nhận.

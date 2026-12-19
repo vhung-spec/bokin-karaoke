@@ -179,6 +179,7 @@ async function openProject(key, view) {
     if (view.media[role]) { a.src = mediaUrl("/media/" + role + "?" + q({ key })); } else { a.removeAttribute("src"); a.load(); }
   }
   S.active = view.media.backing ? "backing" : (view.media.mix ? "mix" : "vocal_guide");
+  $("alignSel").replaceChildren(...(S.state.aligners || []).map((a) => el("option", { value: a.id, text: a.name })));
   for (const id of ["expTemplate", "tplSel"]) {
     const sel = $(id); sel.replaceChildren();
     for (const t of view.templates || S.state.templates) sel.append(el("option", { value: t.id, text: t.name + " (" + t.id + ")" + (t.base ? " · mẫu kênh" : "") }));
@@ -436,6 +437,25 @@ function toggleLock() {
   const t = S.sel && tokenById(S.sel); if (!t) return;
   send([{ op: "lock", ids: [t.id], locked: !t.locked }], (t.locked ? "mở khóa " : "khóa ") + t.text);
 }
+function lockLine() {
+  // after listening to the whole line (L): lock every timed syllable of it, the way a gold standard is made
+  const l = lineOf(S.sel); if (!l) return;
+  const ids = l.tokens.filter((t) => !t.locked && t.start_ms !== null && t.end_ms !== null).map((t) => t.id);
+  if (!ids.length) { toast("dòng không còn tiếng nào để khóa (tiếng chưa đủ mốc không khóa được)", true); return; }
+  send([{ op: "lock", ids, locked: true }], "khóa dòng " + l.id);
+}
+async function alignNow() {
+  await S.queue;
+  const method = $("alignSel").value; if (!method) return;
+  $("bAlign").disabled = true; $("alignMsg").textContent = "Máy đang đề xuất…";
+  const r = await api("/api/align", { key: S.key, method, mode: $("alignMode").value });
+  if (!r.ok) { $("alignMsg").textContent = r.data.error; $("bAlign").disabled = false; return; }
+  const j = await waitJob(r.data.job);
+  $("bAlign").disabled = false;
+  if (j.state !== "done") { $("alignMsg").textContent = "Không đề xuất được: " + (j.error || j.state); return; }
+  $("alignMsg").textContent = j.result.proposed + " đề xuất · " + j.result.notes.join(" · ") + (j.result.missing ? " · " + j.result.missing + " tiếng máy không đặt được" : "") + " · nghe các tiếng có lý do mới; Ctrl+Z bỏ cả lượt";
+  await reload();
+}
 function toggleLoop() {
   if (S.loop) { S.loop = null; $("loopBtn").classList.remove("on"); $("mode").textContent = ""; return; }
   const line = S.sel && lineOf(S.sel); if (!line) return;
@@ -613,7 +633,7 @@ window.addEventListener("keydown", (ev) => {
   else if (k === "n") { const n = neighbour(S.sel, 1); if (n) select(n.id, !S.playing); }
   else if (k === "b") { const n = neighbour(S.sel, -1); if (n) select(n.id, !S.playing); }
   else if (k === "l") toggleLoop();
-  else if (k === "k") toggleLock();
+  else if (k === "k") ev.shiftKey ? lockLine() : toggleLock();
   else if (k === "a") anchor(ev.shiftKey);
   else if (k === "p") listenToken();
   else if (k === "escape") { S.loop = null; $("mode").textContent = ""; }
@@ -644,6 +664,7 @@ function bind() {
   $("bMergeLine").onclick = () => { const l = lineOf(S.sel); if (l) send([{ op: "merge_lines", line_id: l.id }], "gộp dòng"); };
   $("bLineText").onclick = () => { const l = lineOf(S.sel); if (l) send([{ op: "edit_line_text", id: l.id, text: $("lineText").value }], "sửa lời " + l.id); };
   $("bFillEnds").onclick = () => send([{ op: "fill_ends" }], "đuôi tạm");
+  $("bAlign").onclick = alignNow;
   for (const [id, field] of [["tokStart", "start_ms"], ["tokEnd", "end_ms"]]) {
     $(id).onchange = () => {
       const t = tokenById(S.sel); if (!t) return;

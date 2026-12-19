@@ -317,11 +317,12 @@ def warning_spots(p: dict, template: dict, k: int = 3) -> list[dict]:
 
 def preview(project_dir: Path, start_ms: int, end_ms: int, *, job_id: str | None = None, template_name: str | None = None,
             fonts_dir: Path | None = None, on_progress=None, should_stop=None, out_dir: Path | None = None,
-            audio: str = "backing") -> dict:
+            audio: str = "backing", project: dict | None = None, tag: str = "") -> dict:
     """A 10-20 s clip with the same ASS compiler, fonts and filters as the final file (lines not timed yet are left out),
-    labelled with the revision it shows. audio "mix" (or "vocal_guide"): the same picture with the voice, for a listener."""
+    labelled with the revision it shows. audio "mix" (or "vocal_guide"): the same picture with the voice, for a listener.
+    project/tag: another state of the same project (an aligner's result for a comparison clip), named and labelled."""
     project_dir = Path(project_dir)
-    p = model.load(project_dir / "project.json")
+    p = project if project is not None else model.load(project_dir / "project.json")
     template = load_template(template_name or p.get("template") or "moon-v1", template_dirs(project_dir))
     start_ms = max(0, int(start_ms))
     end_ms = min(int(end_ms), p["duration_ms"])
@@ -339,10 +340,12 @@ def preview(project_dir: Path, start_ms: int, end_ms: int, *, job_id: str | None
             logo = verify(p, "logo", project_dir)
         except AssetError as e:
             raise ExportError(str(e)) from None
-        tag = {"backing": "", "mix": "_co-giong", "vocal_guide": "_giong"}[audio]
-        name = f"xem-thu_r{p['revision']}_{start_ms // 1000:04d}-{end_ms // 1000:04d}_{template['id']}{tag}_{job_id}.mp4"
+        kind = {"backing": "", "mix": "_co-giong", "vocal_guide": "_giong"}[audio]
+        safe_tag = "".join(c if c.isalnum() or c in "-+" else "-" for c in tag)[:24]
+        name = f"xem-thu_r{p['revision']}_{start_ms // 1000:04d}-{end_ms // 1000:04d}_{template['id']}{kind}" \
+               f"{'_' + safe_tag if safe_tag else ''}_{job_id}.mp4"
         label = f"XEM THỬ{' ' + AUDIO_NAMES[audio] if AUDIO_NAMES[audio] else ''} · bản {p['revision']} · " \
-                f"căn {p.get('timing_revision')} · {template['id']}"
+                f"căn {p.get('timing_revision')} · {template['id']}{' · ' + safe_tag if safe_tag else ''}"
         res = render_karaoke(p, Inputs(backing, bg, logo), work / name, work, template, fonts_dir=fonts_dir,
                              clip=(start_ms, end_ms), label=label, crf=20, on_progress=on_progress, should_stop=should_stop,
                              skip_untimed=True)

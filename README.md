@@ -4,8 +4,8 @@ Làm video karaoke nhạc vàng, bolero: chữ chạy từng tiếng theo giọn
 trên máy, không cần GPU, không cần mạng, không gọi dịch vụ trả phí.
 
 Trạng thái: **K0–K3 xong về kỹ thuật** (xuất một bài bằng lệnh; màn biên tập bằng tai; nhập bản duyệt BOKIN, neo
-theo đoạn, mẫu kênh, xem thử vùng cảnh báo, dựng thử trọn bài). **Chờ người nghe**: chưa bài nào được nghe duyệt. K4–K5
-đang làm. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
+theo đoạn, mẫu kênh, xem thử vùng cảnh báo, dựng thử trọn bài). **K4** (đo căn tự động): công cụ đo và đề xuất xong, đã
+đo trên bài thử tổng hợp; chưa đo trên giọng hát thật. **Chờ người nghe**: chưa bài nào được nghe duyệt. K5 đang làm. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
 
 ## Màn biên tập (dùng hằng ngày)
 
@@ -132,6 +132,65 @@ Mỗi kênh một mẫu: dựa trên mẫu gốc (`moon-v1`, `tv-blue-v1`), đ�
 Lệnh không ghi đè mẫu đã có và vẽ luôn một ảnh xem mẫu (`xem-mau-kenh-a.png`). Xem một mẫu bất kỳ: `xem-mau tv-blue-v1
 mau.png`. Dòng dài được thu nhỏ để không tràn khỏi vùng an toàn, ở mọi mẫu.
 
+## Căn tự động (K4, chỉ đề xuất)
+
+App **không kèm mô hình nào** và không bật mô hình nào sẵn. Máy chỉ **đề xuất**: đề xuất ghi vào `de-xuat/` của dự án;
+nhận thì mỗi tiếng được nhận vẫn mang lý do "nghe kiểm", và chỉ tiếng chưa khóa, chưa bị sửa từ lúc gửi căn mới được
+nhận (Ctrl+Z hoàn tác cả lần nhận). Kết quả đo và quyết định giữ, bỏ từng cách: `docs/can-tu-dong.md`.
+
+- **Đuôi theo giọng** (`duoi`, không mô hình, không mạng, dưới 1 giây): đo năng lượng của bản giọng (hoặc bản có
+  giọng) để đề xuất đuôi tiếng, nhất là nốt ngân mà mốc nhập cắt sớm. Trên màn biên tập: thẻ "Cần nghe kiểm", chọn
+  cách, phạm vi (vùng cảnh báo / tiếng thiếu mốc / tất cả), bấm "Căn". Hoặc bằng lệnh:
+
+  ```bash
+  .venv/bin/python -m bokin_karaoke can-tu-dong "Du an/Ten bai" --cach duoi --pham-vi canh-bao
+  ```
+
+  Xem tệp trong `de-xuat/`, rồi nhận: `nhan-de-xuat "Du an/Ten bai" "Du an/Ten bai/de-xuat/<tệp>.json"` (hoặc thêm
+  `--ap-dung` ở lệnh trên).
+- **Mô hình** (tùy chọn, cài riêng, chạy trong tiến trình riêng có giới hạn RAM, mặc định 5000 MB, tắt mô hình trước
+  khi dựng video): `whisper-base`, `whisper-small` (stable-ts, MIT), `dragonswing-vi` (wav2vec2 CTC tiếng Việt,
+  Apache-2.0). Mỗi câu gửi một cửa sổ 10–25 s có ngữ cảnh; câu chưa biết chỗ thì không đoán, trả "thiếu" kèm lý do.
+  Máy và mốc cũ lệch quá 150 ms thì ghi lý do để nghe, không bao giờ lấy trung bình. Cấm trọng số CC BY-NC
+  (`nguyenvulebinh/lyric-alignment`, `nguyenvulebinh/wav2vec2-base-vi-vlsp2020`).
+
+  Cài một lần, môi trường Python **thứ hai** (`.venv-ai`, ~6 GB, không đụng `.venv` và dự án phối nhạc):
+
+  ```bash
+  python -m venv .venv-ai
+  ```
+
+  ```bash
+  .venv-ai/bin/pip install torch stable-ts openai-whisper transformers safetensors numpy
+  ```
+
+  Tải tệp mô hình (một lần, trên máy có mạng) rồi đăng ký: app chép vào thư mục mô hình (`~/.bokin-karaoke/models` hoặc
+  `BOKIN_MODELS`), ghi mã băm từng tệp, người đã đọc giấy phép và ngày; mỗi lần chạy kiểm lại mã băm.
+
+  ```bash
+  .venv/bin/python -m bokin_karaoke mo-hinh them dragonswing-vi "<thư mục tệp đã tải>" --nguoi-kiem "Tên" --phien-ban <commit>
+  ```
+
+  `mo-hinh` liệt kê mô hình đã đăng ký và kiểm mã băm. Chạy: `can-tu-dong ... --cach dragonswing-vi --pham-vi thieu`.
+
+### Đo căn trên bài của mình
+
+1. `tham-do "Du an/Ten bai"`: chọn 4 đoạn 20 s (vào đầu, vào lại sau nhạc dạo, ngân hoặc lấy hơi, đoạn cuối).
+2. Người nghe đặt mốc đúng cho mọi tiếng trong các đoạn đó trên màn biên tập và khóa (K một tiếng, Shift+K cả dòng).
+   **Không** dùng mốc của mô hình đang thử làm chuẩn.
+3. `chot-chuan "Du an/Ten bai" --nguoi "Tên" --tham-do`: chép các tiếng đã khóa thành tệp chuẩn chỉ đọc
+   (`chuan/`, có mã băm); tiếng chưa khóa trong đoạn được đếm là "không rõ", không bị đoán.
+4. `do-can "Du an/Ten bai" --cach M1,duoi,dragonswing-vi --bai "Tên bài"`: mỗi cách chạy từ mốc nhập (M1) và được chấm
+   với tệp chuẩn; thêm dòng vào `do-can/benchmark.csv` (không xóa dòng cũ) và từng tiếng sai vào `benchmark-loi.csv`.
+   Bấm tay (M0) là một dự án khác của cùng bài: `--du-doan M0="Du an/Ten bai bam tay"`; số phút thao tác đọc từ nhật ký
+   sửa (`history/log.jsonl`).
+5. `so-sanh "Du an/Ten bai" --cach M1,duoi,dragonswing-vi`: cùng đoạn, mỗi cách một video có giọng, tên ghi cách căn,
+   để người nghe so.
+
+Ngưỡng máy đo (theo kế hoạch): phủ ≥ 98 %; đầu tiếng lệch trung vị ≤ 80 ms, p90 ≤ 180 ms; đuôi p90 ≤ 250 ms; không lỗi
+cấu trúc (đảo thứ tự, nhảy chỗ > 3 s, đổi chữ). Nhóm nốt ngân ≥ 1500 ms báo riêng. Máy đo đạt **không** thay người
+nghe.
+
 ## Bài thật
 
 Bản duyệt hiện có của bài thử thật chỉ có bản **có giọng**. Cần xuất **nhạc đệm không giọng** từ dự án phối nhạc
@@ -155,6 +214,7 @@ dừng ở bước xuất và nói thiếu nhạc đệm.
 
 Tạo một bài **tự làm** dài 5:12 có đáp án từng tiếng, mốc kiểu Suno có lỗi cố ý, nhạc đệm có chèn dạo 4 giây, giọng
 khác lần hát, hai bản mix có dấu nhận diện khác nhau. Chỉ để thử đường dựng; **không** phải bằng chứng căn giọng tốt.
+`--noi`: giọng là tiếng đọc tiếng Việt (espeak-ng, cần cài) thay cho tiếng ngân, để đo mô hình nhận lời (K4).
 
 Dựng thử trọn bài (K3), ghi biên bản lỗi và thời gian vào `bien-ban.md`, `bien-ban.json`:
 
@@ -176,7 +236,10 @@ trăng và `check_video.py`. D: bản duyệt chỉ có bản có giọng: phả
 chủ của màn biên tập: mã phiên, chặn trang lạ, thư mục ngoài; tạo, sửa, xung đột, hoàn tác; và trang thật trong
 Chromium: bấm T theo nhạc, kéo trên sóng, Alt+←, Ctrl+Z, khóa, mở lại, chọn mẫu, duyệt nghe, neo đoạn; cần Node và
 Playwright), `tests/test_k3.py` (bản duyệt: vai, lời, mốc, sửa tệp bị phát hiện, không ghi vào bản duyệt; neo đoạn;
-hai trạng thái; xem thử có giọng; mẫu kênh; dòng dài không tràn; dựng thử C, D). Gồm bộ mẫu Bến đò trăng (13 bài thử của
+hai trạng thái; xem thử có giọng; mẫu kênh; dòng dài không tràn; dựng thử C, D), `tests/test_k4.py` (căn tự động:
+CTC, cửa sổ, đuôi theo giọng, chấm, tệp chuẩn chỉ đọc, bảng đo, đề xuất không đè tiếng khóa hay đã sửa và không chồng
+nhau, mô hình chưa kiểm hoặc CC BY-NC bị từ chối, mô hình chạy tiến trình riêng, vượt RAM, thiếu thư viện, sai mã băm;
+mô hình giả, không tải gì). Gồm bộ mẫu Bến đò trăng (13 bài thử của
 bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:
 
 | Ca | Bài kiểm |
@@ -203,4 +266,5 @@ T11 phần "seek, 0,75×": đổi nguồn giữ vị trí, 0,75× đo được 0
 
 Mã của app viết riêng cho BOKIN. Phông Noto: SIL Open Font License 1.1 (`fonts/NOTICE_Noto.txt`). FFmpeg dùng như
 chương trình riêng (bản trên máy là GPL vì có libx264). Không kèm mô hình AI nào; mô hình chỉ được thêm sau khi xác
-minh giấy phép thương mại (không dùng trọng số CC BY-NC).
+minh giấy phép thương mại (không dùng trọng số CC BY-NC). Bảng giấy phép, mã băm của các mô hình đã thử:
+`docs/can-tu-dong.md`. espeak-ng (GPL) chỉ dùng trong bài thử để làm giọng đọc, không đóng gói.

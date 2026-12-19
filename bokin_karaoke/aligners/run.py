@@ -1,0 +1,267 @@
+"""Automatic alignment of a project, as proposals for a person to hear and accept.
+
+Order of trust (plan): real marks of the same take first, then the approved lyrics, then a model only on what is missing or
+warned. The model runs in its own process (worker.py) with a thread limit and a memory ceiling; when it fails, is killed
+for memory or is not installed, nothing changes and the project keeps its marks for editing by hand. Locked tokens are
+never sent; a proposal is applied only to tokens whose times have not changed since it was made (apply_proposal).
+
+Methods:
+  duoi           ends from the guide voice's energy (no model, in this process)
+  <model name>   a model from registry.KNOWN that was added with `mo-hinh them` (M2 whisper-*, M3 dragonswing-vi)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+from pathlib import Path
+
+import numpy as np
+
+from ..core import model as pm
+from ..core.store import ProjectStore
+from ..core.validate import check
+from ..media.probe import decode, sha256_cached
+from . import refine, registry, windows
+from .worker import RATE
+
+DISAGREE_MS = 150
+MIN_MS = 40  # shorter is not a sung syllable (and would round to nothing in ASS centiseconds)
+LIMIT_MB = 5000  # the karaoke processes together stay under 5 GB on a 7.8 GB WSL machine (plan)
+REPO = Path(__file__).resolve().parents[2]
+
+
+class AlignError(Exception):
+    pass
+
+
+def voice_file(p: dict, folder: Path) -> tuple[Path, str]:
+    """The guide voice (or the voiced mix) as 16 kHz mono WAV on the backing's clock, cached by its hash"""
+    from ..render.package import ExportError, preview_audio
+    reasons = []
+    for role in ("vocal_guide", "mix"):
+        try:
+            src = preview_audio(p, folder, role)
+        except ExportError as e:
+            reasons.append(str(e))
+            continue
+        out = folder / "cache" / "can" / f"{role}-{sha256_cached(src)[:16]}-16k.wav"
+        if not out.is_file():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            x = decode(src, rate=RATE)
+            tmp = out.with_suffix(".tmp")
+            with wave.open(str(tmp), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(RATE)
+                w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+            os.replace(tmp, out)
+        return out, role
+    raise AlignError("chưa có giọng khớp nhạc đệm để căn tự động: " + "; ".join(reasons))
+
+
+def ai_python() -> str:
+    """The Python that has the model libraries: BOKIN_AI_PYTHON, else a .venv-ai next to the app, else this one"""
+    if os.environ.get("BOKIN_AI_PYTHON"):
+        return os.environ["BOKIN_AI_PYTHON"]
+    for c in (REPO / ".venv-ai" / "bin" / "python", REPO / ".venv-ai" / "Scripts" / "python.exe"):
+        if c.is_file():
+            return str(c)
+    return sys.executable
+
+
+def _proc_kb(pid: int, key: str) -> int | None:
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith(key + ":"):
+                return int(line.split()[1])
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def run_worker(job: dict, *, python: str | None = None, threads: int = 2, limit_mb: int = LIMIT_MB,
+               timeout_s: int = 3600, should_stop=None) -> dict:
+    """Run one job in its own process; watch its memory (Linux/WSL) and kill it above limit_mb"""
+    with tempfile.TemporaryDirectory(prefix="bokin-can-") as d:
+        jf, rf = Path(d) / "job.json", Path(d) / "result.json"
+        jf.write_text(json.dumps({**job, "threads": threads}, ensure_ascii=False), encoding="utf-8")
+        env = dict(os.environ)
+        env.update({k: str(threads) for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                                              "NUMEXPR_NUM_THREADS")})
+        env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1", PYTHONIOENCODING="utf-8")
+        env["PYTHONPATH"] = str(REPO) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        t0 = time.monotonic()
+        logf = open(Path(d) / "log.txt", "wb")  # a file, not a pipe: a chatty model cannot block on a full pipe
+        proc = subprocess.Popen([python or ai_python(), "-m", "bokin_karaoke.aligners.worker", str(jf), str(rf)],
+                                env=env, cwd=d, stdout=logf, stderr=subprocess.STDOUT)
+        peak_kb, swap_kb, why = 0, 0, None
+        while proc.poll() is None:
+            rss = _proc_kb(proc.pid, "VmRSS")
+            if rss:
+                peak_kb = max(peak_kb, rss)
+                swap_kb = max(swap_kb, _proc_kb(proc.pid, "VmSwap") or 0)
+                if rss > limit_mb * 1024:
+                    why = f"vượt giới hạn RAM {limit_mb} MB: đã dừng mô hình, dự án giữ mốc nhập để chỉnh tay"
+            if time.monotonic() - t0 > timeout_s:
+                why = f"quá {timeout_s} s: đã dừng mô hình"
+            if should_stop and should_stop():
+                why = "đã hủy"
+            if why:
+                proc.kill()
+                break
+            time.sleep(0.2)
+        proc.wait()
+        logf.close()
+        out = (Path(d) / "log.txt").read_bytes().decode("utf-8", errors="replace")
+        if why:
+            res = {"ok": False, "error": why}
+        elif rf.is_file():
+            res = json.loads(rf.read_text(encoding="utf-8"))
+        else:
+            res = {"ok": False, "error": f"tiến trình mô hình dừng (mã {proc.returncode}): {out[-400:]}"}
+        res["wall_seconds"] = round(time.monotonic() - t0, 2)
+        res["peak_rss_mb_seen"] = round(peak_kb / 1024, 1) if peak_kb else None
+        res["swap_mb_seen"] = round(swap_kb / 1024, 1)
+        res["log"] = out[-2000:]
+        return res
+
+
+def _issue_ids(p: dict) -> set[str]:
+    return {i.where for i in check(p) if i.level in ("error", "warning")}
+
+
+def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Path | None = None, threads: int = 2,
+            limit_mb: int = LIMIT_MB, python: str | None = None, timeout_s: int = 3600, should_stop=None,
+            base: dict | None = None) -> dict:
+    """Make (not apply) proposals for the project's unlocked tokens; written to <folder>/de-xuat/. base: another
+    state of the same project to start from (the benchmark starts every method from the imported marks)."""
+    folder = Path(folder)
+    p = base if base is not None else ProjectStore(folder).load()
+    ids = windows.wanted(p, mode, _issue_ids(p) if mode == "warned" else None)
+    t0 = time.monotonic()
+    info: dict = {"method": method, "mode": mode, "revision": p["revision"], "timing_revision": p.get("timing_revision"),
+                  "asked": len(ids or ()), "base": "given" if base is not None else "current"}
+    audio, role = voice_file(p, folder)
+    info["voice"] = role
+    order = [t for line in p["lines"] for t in line["tokens"]]
+    raw_props: dict[str, dict] = {}
+    missing: dict[str, str] = {}
+    if method == "duoi":
+        with wave.open(str(audio), "rb") as w:
+            x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+        env = refine.envelope_db(x, RATE)
+        got = refine.end_proposals(env, [{"id": t["id"], "start_ms": t.get("start_ms"), "end_ms": t.get("end_ms")}
+                                         for t in order], p["duration_ms"])
+        raw_props = {k: v for k, v in got.items() if k in ids}
+        info.update(model={"name": "duoi", "method": "M1+", "licence": "không dùng mô hình"}, ok=True,
+                    seconds=round(time.monotonic() - t0, 2), peak_rss_mb=None)
+    else:
+        if method not in registry.KNOWN:
+            raise AlignError(f"không có cách căn {method!r} (có: duoi, {', '.join(registry.KNOWN)})")
+        folder_m = registry.models_dir(models_root) / method
+        wins, missing = windows.plan(p, ids)
+        if not wins:
+            raise AlignError("không có câu nào gửi được cho mô hình (thiếu mốc câu hoặc mọi tiếng đã khóa)")
+        res = run_worker({"method": registry.KNOWN[method]["method"], "model_dir": str(folder_m), "audio": str(audio),
+                          "windows": wins}, python=python, threads=threads, limit_mb=limit_mb, timeout_s=timeout_s,
+                         should_stop=should_stop)
+        info.update({k: res.get(k) for k in ("ok", "error", "model", "seconds", "wall_seconds", "peak_rss_mb",
+                                              "peak_rss_mb_seen", "swap_mb_seen")})
+        info["windows"] = len(wins)
+        info["raw"] = res.get("raw")
+        if res.get("ok"):
+            raw_props, miss2 = windows.place(wins, res.get("windows") or {})
+            missing.update(miss2)
+    idx = pm.token_index(p)
+    label = (info.get("model") or {}).get("method") or method
+    proposals = {}
+    for tid, pr in raw_props.items():
+        if tid not in idx or idx[tid][1].get("locked"):
+            continue
+        t = idx[tid][1]
+        s, e = pr["start_ms"], pr.get("end_ms")
+        reasons = (list(pr.get("reasons", [])) or [f"máy đề xuất ({label} {method}): nghe kiểm"]) + list(pr.get("notes", []))
+        if e is None:
+            if t.get("end_ms") is not None and t["end_ms"] > s + 40:
+                e = t["end_ms"]
+                reasons.append("đuôi giữ mốc cũ (mô hình không đo được đuôi)")
+            else:
+                missing[tid] = "đuôi chưa rõ"
+                continue
+        if e - s < MIN_MS:
+            missing[tid] = f"mô hình cho tiếng dài {e - s} ms: bỏ"
+            continue
+        if t.get("start_ms") is not None and abs(s - t["start_ms"]) > DISAGREE_MS:
+            reasons.append(f"máy và mốc trước lệch {s - t['start_ms']:+d} ms: nghe kiểm")
+        proposals[tid] = {"start_ms": int(s), "end_ms": int(e), "base_start": t.get("start_ms"),
+                          "base_end": t.get("end_ms"), "text": t["text"], "confidence": pr.get("confidence"),
+                          "reasons": reasons}
+    _keep_order(p, proposals, missing)
+    info.update(proposals=proposals, missing=missing, proposed=len(proposals))
+    out = folder / "de-xuat"
+    out.mkdir(exist_ok=True)
+    f = out / f"{method}_r{p['revision']}_{time.strftime('%Y%m%d-%H%M%S')}.json"
+    n = 1
+    while f.exists():
+        n += 1
+        f = out / f"{method}_r{p['revision']}_{time.strftime('%Y%m%d-%H%M%S')}-{n}.json"
+    f.write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    info["file"] = str(f)
+    return info
+
+
+def _keep_order(p: dict, proposals: dict, missing: dict) -> None:
+    """Within a line a syllable may not start before the one before it ends (the karaoke file refuses it). Checked
+    on the project as it will be after applying: an end proposed by the machine gives way to the next start when
+    enough of the syllable is left; a start is never moved, an overlapping proposal is dropped with the reason."""
+    def times(t):
+        pr = proposals.get(t["id"])
+        return (pr["start_ms"], pr["end_ms"]) if pr else (t.get("start_ms"), t.get("end_ms"))
+
+    for _ in range(10 * (len(proposals) + 2)):
+        changed = False
+        for line in p["lines"]:
+            prev = None  # (id, start, end) of the last timed syllable as it will be
+            for t in line["tokens"]:
+                s, e = times(t)
+                if s is None or e is None:
+                    continue
+                if prev is not None and s < prev[2]:
+                    before, pr = proposals.get(prev[0]), proposals.get(t["id"])
+                    if before is not None and s - before["start_ms"] >= MIN_MS:
+                        before["end_ms"] = s
+                        note = "đuôi cắt tại tiếng sau (mô hình cho chồng)"
+                        if note not in before["reasons"]:
+                            before["reasons"].append(note)
+                    elif pr is not None:
+                        missing[t["id"]] = f"mô hình cho tiếng bắt đầu trước khi tiếng trước kết thúc ({s - prev[2]:+d} ms): bỏ"
+                        del proposals[t["id"]]
+                    elif before is not None:
+                        missing[prev[0]] = "đuôi chồng tiếng sau: bỏ"
+                        del proposals[prev[0]]
+                    else:
+                        prev = (t["id"], s, e)  # both as they were: not the machine's doing
+                        continue
+                    changed = True
+                    break
+                prev = (t["id"], s, e)
+        if not changed:
+            return
+    raise AlignError("không xếp được thứ tự các đề xuất")
+
+
+def apply(folder: Path, proposal_file: Path) -> tuple[dict, list[str]]:
+    """Apply a proposal file to the project: only unlocked tokens whose times are those it was made from"""
+    st = ProjectStore(folder)
+    p = st.load()
+    prop = json.loads(Path(proposal_file).read_text(encoding="utf-8"))
+    if not prop.get("proposals"):
+        return p, ["không có đề xuất nào"]
+    return st.edit(p["revision"], [{"op": "apply_proposal", "proposals": prop["proposals"]}],
+                   label=f"nhận đề xuất {prop.get('method')}")

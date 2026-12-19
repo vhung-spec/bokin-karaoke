@@ -133,9 +133,18 @@ def compare(ref: Path, other: Path, *, method: str = "wave", windows: list[tuple
     return out
 
 
+LOW_SCORE = 0.15  # a quiet voice against its loud mix: low correlation, but every window lands on the same lag
+TIGHT_MS = 10.0
+
+
 def summarize(rows: list[WindowLag], *, tolerance_ms: float = 80.0, min_score: float = 0.3) -> dict:
     good = [r for r in rows if r.lag_ms is not None and r.score >= min_score]
     out = {"windows": [asdict(r) for r in rows], "tolerance_ms": tolerance_ms, "min_score": min_score}
+    lagged = [r.lag_ms for r in rows if r.lag_ms is not None]
+    if len(good) < len(rows) and len(lagged) == len(rows) >= 4 and min(r.score for r in rows) >= LOW_SCORE \
+            and max(lagged) - min(lagged) <= TIGHT_MS:
+        good = list(rows)
+        out["low_score_agreed"] = True
     if not good:
         out.update(ok=False, offset_ms=None, spread_ms=None,
                    message="không tìm được đoạn chung đủ rõ: hai tệp có thể khác lần hát hoặc khác bản phối")
@@ -145,7 +154,9 @@ def summarize(rows: list[WindowLag], *, tolerance_ms: float = 80.0, min_score: f
     spread = float(lags.max() - lags.min())
     weak = [r for r in rows if r not in good]
     ok = spread <= tolerance_ms and not weak
-    msg = (f"lệch {med:+.0f} ms, các đoạn khác nhau {spread:.0f} ms" if ok else
+    msg = (f"lệch {med:+.0f} ms, các đoạn khác nhau {spread:.0f} ms" +
+           (" (tương quan thấp vì giọng nhỏ so với nhạc, nhưng mọi đoạn cùng lệch)" if out.get("low_score_agreed") else "")
+           if ok else
            f"các đoạn không đồng nhất (khác nhau {spread:.0f} ms" + (f", {len(weak)} đoạn không rõ" if weak else "") +
            "): có thể khác lần hát, có cắt ghép hoặc đổi tốc độ; nghe kiểm ở các mốc được nêu")
     out.update(ok=ok, offset_ms=round(med), spread_ms=round(spread, 1), message=msg,

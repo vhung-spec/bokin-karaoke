@@ -230,7 +230,13 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
             ff = {"error": str(e)}
         return {"version": __version__, "roots": [{"key": f"{i}/", "name": r.name or str(r), "path": str(r)}
                                                   for i, r in enumerate(ws.roots)],
-                "templates": list_templates([r / "mau" for r in ws.roots]), "ffmpeg": ff}
+                "templates": list_templates([r / "mau" for r in ws.roots]), "ffmpeg": ff, "aligners": aligners()}
+
+    def aligners() -> list[dict]:
+        from ..aligners.registry import listing
+        out = [{"id": "duoi", "name": "Đuôi theo năng lượng giọng (không mô hình)"}]
+        out += [{"id": m["name"], "name": f"{m['method']} {m['name']}"} for m in listing() if m["state"] == "sẵn sàng"]
+        return out
 
     @app.get("/api/projects")
     def projects():
@@ -466,6 +472,31 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
                     "url": f"/files/xem-thu/{r['name']}", "checks_ok": r["checks"]["ok"],
                     "problems": r["checks"]["problems"]}
         return {"job": jobs.start("preview", key, run, start_ms=a, end_ms=b)}
+
+    @app.post("/api/align")
+    def align_(body: dict):
+        """Proposals from an aligner (its own process for a model), applied only to unlocked tokens whose times have not
+        changed meanwhile; each one carries a reason to listen. Undo takes them all back."""
+        from ..aligners import run as arun
+        key = body_key(body)
+        st = store_of(key)
+        method = str(body.get("method") or "duoi")
+        mode = body.get("mode") or "warned"
+        if mode not in ("warned", "missing", "all"):
+            raise HTTPException(400, "phạm vi không rõ")
+        if method not in [x["id"] for x in aligners()]:
+            raise HTTPException(400, "cách căn chưa sẵn sàng")
+
+        def run(job):
+            info = arun.propose(st.folder, method, mode=mode, should_stop=lambda: job["stop"])
+            if info.get("error"):
+                raise arun.AlignError(info["error"] + " (dự án giữ nguyên mốc)")
+            notes = ["không có đề xuất nào"]
+            if info.get("proposals"):
+                _, notes = arun.apply(st.folder, Path(info["file"]))
+            return {"proposed": info.get("proposed"), "missing": len(info.get("missing") or {}), "notes": notes[:8],
+                    "seconds": info.get("wall_seconds") or info.get("seconds")}
+        return {"job": jobs.start("align", key, run)}
 
     @app.post("/api/export")
     def export_(body: dict):

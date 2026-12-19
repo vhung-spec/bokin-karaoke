@@ -3,6 +3,8 @@
 <folder>/project.json        working copy, written atomically (temporary file, fsync, replace), previous one as .bak
 <folder>/history/rNNNNNN.json.gz   every saved revision (the last HISTORY_KEEP), for undo/redo across sessions
 <folder>/history/stack.json  the undo and redo stacks (revisions)
+<folder>/history/import.json.gz  the project as first made (the imported marks: method M1 of the benchmark), never pruned
+<folder>/history/log.jsonl   one line per save (time, revision, label): a person's editing time for the benchmark
 <folder>/cache/              peaks, light listening copies (derived, can be deleted)
 <folder>/xem-thu/            previews
 <folder>/xuat/               exports (one folder per export, never overwritten)
@@ -16,6 +18,7 @@ import copy
 import gzip
 import json
 import threading
+import time
 from pathlib import Path
 
 from . import model
@@ -92,6 +95,23 @@ class ProjectStore:
         tmp.write_text(json.dumps(st), encoding="utf-8")
         tmp.replace(self.history / "stack.json")
 
+    def _log(self, rev: int, label: str, timing: bool) -> None:
+        try:
+            with open(self.history / "log.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": round(time.time(), 3), "rev": rev, "label": label, "timing": timing},
+                                   ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # a log, never a reason to lose an edit
+
+    def imported(self) -> dict | None:
+        """The project as first made (its imported marks), or the oldest revision kept"""
+        f = self.history / "import.json.gz"
+        if f.is_file():
+            with gzip.open(f, "rt", encoding="utf-8") as g:
+                return model.migrate(json.loads(g.read()))
+        snaps = sorted(self.history.glob("r*.json.gz"))
+        return self._read_snapshot(int(snaps[0].name[1:7])) if snaps else None
+
     # --- saving ---
     def create(self, p: dict) -> dict:
         with self.lock:
@@ -102,7 +122,10 @@ class ProjectStore:
             p["revision"] = max(1, int(p.get("revision") or 0))
             model.save_atomic(self.file, p)
             self._snapshot(p)
+            with gzip.open(self.history / "import.json.gz", "wt", encoding="utf-8") as g:
+                g.write(model.dumps(p))
             self._write_stack({"undo": [], "redo": [], "labels": {}})
+            self._log(p["revision"], "tạo", True)
             return p
 
     def save(self, p: dict, base_revision: int, *, timing: bool, label: str = "") -> dict:
@@ -124,6 +147,7 @@ class ProjectStore:
             st["labels"][str(cur["revision"])] = label
             st["redo"] = []
             self._write_stack(st)
+            self._log(p["revision"], label, timing)
             return p
 
     def edit(self, base_revision: int, ops: list[dict], label: str = "") -> tuple[dict, list[str]]:
@@ -160,6 +184,7 @@ class ProjectStore:
             model.save_atomic(self.file, new)
             self._snapshot(new)
             self._write_stack(st)
+            self._log(new["revision"], frm, changed)
             return new
 
     def undo(self, base_revision: int) -> dict:

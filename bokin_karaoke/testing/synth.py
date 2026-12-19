@@ -243,7 +243,45 @@ def _marker(x: np.ndarray, freq: float, level: float = 0.02) -> None:
     x[a:b] += (level * np.sin(2 * math.pi * freq * t) * _env(b - a, 480, 480))[:, None].astype(np.float32)
 
 
-def _voice(total_ms: int, timed: list[dict], rng: np.random.Generator, shift: dict[str, int] | None = None) -> np.ndarray:
+def spoken_syllables(timed: list[dict]) -> dict[str, np.ndarray]:
+    """Each syllable said by espeak-ng (Vietnamese voice; a test tool, not shipped), trimmed of silence, cut to its
+    slot; the token's end becomes where the speech really stops. Speech, not singing: a test for aligners that need
+    words to hear, still not evidence about a real singer."""
+    import shutil
+    import subprocess
+    import tempfile
+    exe = shutil.which("espeak-ng")
+    if not exe:
+        raise RuntimeError("cần espeak-ng (giọng vi) để làm bài thử có lời nói")
+    cache: dict[str, np.ndarray] = {}
+    out: dict[str, np.ndarray] = {}
+    with tempfile.TemporaryDirectory() as d:
+        for line in timed:
+            for tok in line["tokens"]:
+                text = tok["text"]
+                if text not in cache:
+                    f = Path(d) / "s.wav"
+                    subprocess.run([exe, "-v", "vi", "-s", "150", "-w", str(f), text], check=True, capture_output=True)
+                    with wave.open(str(f), "rb") as w:
+                        sr = w.getframerate()
+                        x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+                    loud = np.flatnonzero(np.abs(x) > 0.02)
+                    x = x[loud[0]: loud[-1] + 1] if len(loud) else x[:0]
+                    t_new = np.arange(int(len(x) * RATE / sr)) * sr / RATE
+                    cache[text] = np.interp(t_new, np.arange(len(x)), x).astype(np.float32)
+                y = cache[text]
+                slot = int((tok["end_ms"] - tok["start_ms"]) * RATE / 1000)
+                y = y[:slot].copy()
+                fade = min(len(y), int(0.01 * RATE))
+                if fade:
+                    y[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)
+                tok["end_ms"] = tok["start_ms"] + max(40, int(len(y) * 1000 / RATE))
+                out[tok["id"]] = y / max(1e-6, float(np.max(np.abs(y)))) * 0.6
+    return out
+
+
+def _voice(total_ms: int, timed: list[dict], rng: np.random.Generator, shift: dict[str, int] | None = None,
+           spoken: dict[str, np.ndarray] | None = None) -> np.ndarray:
     n = int(total_ms * RATE / 1000)
     v = np.zeros(n, np.float32)
     for li, line in enumerate(timed):
@@ -253,6 +291,10 @@ def _voice(total_ms: int, timed: list[dict], rng: np.random.Generator, shift: di
             a = int((tok["start_ms"] + d) * RATE / 1000)
             b = int((tok["end_ms"] + d) * RATE / 1000)
             if a < 0 or b <= a or b > n:
+                continue
+            if spoken is not None:
+                y = spoken[tok["id"]][: n - a]
+                v[a: a + len(y)] += y
                 continue
             semi = SCALE[(k * 3 + li) % len(SCALE)]
             f0 = 440 * 2 ** ((base + semi - 69) / 12)
@@ -312,9 +354,10 @@ def _suno_words(timed: list[dict], lines: list[dict], rng: np.random.Generator) 
     return out, faults
 
 
-def make(folder: Path, seconds: int | None = None, seed: int = 7, variant: int = 1) -> dict:
+def make(folder: Path, seconds: int | None = None, seed: int = 7, variant: int = 1, spoken: bool = False) -> dict:
     """Write the test song. seconds: keep only the lines that end before this (a short version for quick tests).
-    variant 2: another song (other words, shorter)."""
+    variant 2: another song (other words, shorter). spoken: the voice says each syllable (espeak-ng) instead of a
+    tone, for trying aligners that listen for words."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
@@ -336,7 +379,8 @@ def make(folder: Path, seconds: int | None = None, seed: int = 7, variant: int =
         total_ms = int(round(info["end_bar"] * BAR_MS))
     chords = [0, 0, 1, 1, 2, 2, 0, 0, 3, 3, 1, 2, 0, 0, 2, 0]
     backing = _backing(total_ms, rng, chords)
-    voice = _voice(total_ms, timed, np.random.default_rng(seed + 1))
+    said = spoken_syllables(timed) if spoken else None
+    voice = _voice(total_ms, timed, np.random.default_rng(seed + 1), spoken=said)
     mix = backing + 0.9 * voice[:, None]
     old_mix = mix.copy()
     _marker(backing, 2900.0)
@@ -352,7 +396,7 @@ def make(folder: Path, seconds: int | None = None, seed: int = 7, variant: int =
     _write_wav(folder / "giong.wav", np.repeat(voice[:, None] * 0.9 * g, 2, axis=1))
     # another take: the same words, each line a little early or late
     shift = {t["id"]: int(rng.integers(-180, 181)) for t in timed}
-    other = _voice(total_ms, timed, np.random.default_rng(seed + 2), shift)
+    other = _voice(total_ms, timed, np.random.default_rng(seed + 2), shift, spoken=said)
     _write_wav(folder / "giong-lan-khac.wav", np.repeat(other[:, None] * 0.9 * g, 2, axis=1))
     # 4 s more interlude after the first section change that falls inside the song
     sec2 = next((s["start_ms"] for s in info["sections"][1:] if s["start_ms"] < total_ms - 6000), None)
@@ -395,7 +439,8 @@ def make(folder: Path, seconds: int | None = None, seed: int = 7, variant: int =
             "rests_before": [x for x in info["rests"] if x in by_id], "held_3300": [x for x in info["held_3300"] if x in by_id],
             "splice_at_ms": splice_at, "splice_ms": 4000 if splice_at else 0, "suno_faults": faults,
             "markers_hz": {"dem.wav": 2900, "co-giong.wav": [2900, 4100], "co-giong-cu.wav": [2900, 3300]},
-            "take_shift_ms": shift, "seed": seed, "title": title, "project_id": project_id, "variant": variant}
+            "take_shift_ms": shift, "seed": seed, "title": title, "project_id": project_id, "variant": variant,
+            "voice": "espeak-ng (nói)" if spoken else "âm tổng hợp"}
     (folder / "bai-thu.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return meta
 

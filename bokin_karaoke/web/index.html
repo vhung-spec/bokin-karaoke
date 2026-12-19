@@ -129,6 +129,12 @@
         <ol id="risky" class="risky"></ol>
         <details><summary>Tất cả mục kiểm (<span id="allCount">0</span>)</summary><ul id="allIssues" class="issues"></ul></details>
         <div class="btns"><button id="bFillEnds" type="button">Đuôi tạm cho tiếng chưa có đuôi</button></div>
+        <div class="form two">
+          <label>Máy đề xuất <select id="alignSel"></select></label>
+          <label>Cho <select id="alignMode"><option value="warned">tiếng thiếu hoặc bị cảnh báo</option><option value="missing">tiếng thiếu mốc</option><option value="all">mọi tiếng chưa khóa</option></select></label>
+        </div>
+        <div class="btns"><button id="bAlign" type="button">Đề xuất</button></div>
+        <p id="alignMsg" class="muted small">Chỉ đổi tiếng chưa khóa; mỗi tiếng đổi có lý do để nghe kiểm; Ctrl+Z bỏ cả lượt.</p>
       </div>
       <div class="card" id="previewCard" hidden>
         <h3>Xem thử</h3>
@@ -148,7 +154,7 @@
           <dt>N / B</dt><dd>tiếng sau / trước</dd>
           <dt>← →</dt><dd>lùi / tới 2 giây</dd>
           <dt>L</dt><dd>lặp dòng đang chọn</dd>
-          <dt>K</dt><dd>khóa / mở khóa</dd>
+          <dt>K</dt><dd>khóa / mở khóa (Shift+K: khóa cả dòng sau khi đã nghe)</dd>
           <dt>P</dt><dd>nghe tiếng đang chọn</dd>
           <dt>1 2 3</dt><dd>nghe đệm / giọng / có giọng</dd>
           <dt>Ctrl+Z, Ctrl+Y</dt><dd>hoàn tác, làm lại</dd>

@@ -21,6 +21,15 @@
   python -m bokin_karaoke cham <chuẩn.json> <dự đoán.json>
   python -m bokin_karaoke bai-thu <thư mục> [--giay 75]  bài thử tổng hợp có đáp án (không phải bài thật)
   python -m bokin_karaoke mo [--cong 8765] [--khong-mo-trinh-duyet] [--goc <thư mục làm việc> ...]
+  K4, căn tự động (chỉ đề xuất, người nghe rồi nhận):
+  python -m bokin_karaoke mo-hinh [them <tên> <thư mục tệp> --nguoi-kiem "Tên"]   mô hình đã kiểm giấy phép, mã băm
+  python -m bokin_karaoke can-tu-dong <thư mục dự án> --cach duoi|whisper-base|dragonswing-vi [--pham-vi canh-bao]
+          [--ap-dung]
+  python -m bokin_karaoke nhan-de-xuat <thư mục dự án> <de-xuat/....json>
+  python -m bokin_karaoke tham-do <thư mục dự án>          chọn 4 đoạn 15-25 s để người nghe đặt mốc chuẩn
+  python -m bokin_karaoke chot-chuan <thư mục dự án> --nguoi "Tên" [--tham-do]   khóa bản chuẩn (chỉ tiếng đã khóa)
+  python -m bokin_karaoke do-can <thư mục dự án> [--cach M1,duoi,whisper-base] [--du-doan M0=<dự án bấm tay>]
+  python -m bokin_karaoke so-sanh <thư mục dự án> [--cach M1,duoi]   đoạn so sánh cho người nghe
   python -m bokin_karaoke lo them|chay|xem|chay-lai ...   hàng đợi dựng hàng loạt (K5)
 """
 
@@ -70,6 +79,10 @@ def _changes(items: list[str] | None):
 
 def _print(obj) -> None:
     print(json.dumps(obj, ensure_ascii=False, indent=1))
+
+
+def _log(msg: str) -> None:
+    print(msg, file=sys.stderr, flush=True)
 
 
 def cmd_kiem_may(a) -> int:
@@ -148,7 +161,7 @@ def cmd_kiem(a) -> int:
 def cmd_xem_thu(a) -> int:
     from .core import model
     from .core.layout import load_template, template_dirs
-    from .render.package import ExportError, preview, warning_spots
+    from .render.package import preview, warning_spots
     folder = Path(a.folder)
     audio = "mix" if a.co_giong else "backing"
     if a.canh_bao:
@@ -295,7 +308,7 @@ def cmd_sua(a) -> int:
 
 def cmd_bai_thu(a) -> int:
     from .testing.synth import make
-    meta = make(Path(a.folder), seconds=a.giay, seed=a.hat_giong, variant=a.bai)
+    meta = make(Path(a.folder), seconds=a.giay, seed=a.hat_giong, variant=a.bai, spoken=a.noi)
     _print({k: v for k, v in meta.items() if k != "take_shift_ms"})
     return 0
 
@@ -365,6 +378,160 @@ def cmd_dung_thu(a) -> int:
 def cmd_mo(a) -> int:
     from .api.server import serve
     return serve(port=a.cong, open_browser=not a.khong_mo_trinh_duyet, roots=[Path(x) for x in a.goc or []])
+
+
+def cmd_mo_hinh(a) -> int:
+    from .aligners import registry
+    try:
+        if a.lenh == "them":
+            if len(a.args) != 2:
+                print("cần: mo-hinh them <tên> <thư mục chứa tệp mô hình> --nguoi-kiem \"Tên\"", file=sys.stderr)
+                return 2
+            _print(registry.add(a.args[0], Path(a.args[1]), checked_by=a.nguoi_kiem or "", revision=a.phien_ban or "",
+                                root=Path(a.thu_muc) if a.thu_muc else None, note=a.ghi_chu or ""))
+        else:
+            _print({"thu_muc": str(registry.models_dir(a.thu_muc)), "mo_hinh": registry.listing(a.thu_muc),
+                    "khong_dung": registry.FORBIDDEN})
+    except registry.ModelError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_can_tu_dong(a) -> int:
+    from .aligners import run as arun
+    mode = {"canh-bao": "warned", "thieu": "missing", "tat-ca": "all"}[a.pham_vi]
+    try:
+        info = arun.propose(Path(a.folder), a.cach, mode=mode, models_root=Path(a.mo_hinh) if a.mo_hinh else None,
+                            threads=a.luong, limit_mb=a.ram_toi_da, python=a.python)
+    except arun.AlignError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    out = {k: v for k, v in info.items() if k not in ("proposals", "raw")}
+    out["missing"] = dict(list((info.get("missing") or {}).items())[:20])
+    if info.get("error"):
+        out["ghi_chu"] = "mô hình không chạy được: dự án giữ nguyên mốc, chỉnh tay như thường"
+        _print(out)
+        return 3
+    if a.ap_dung and info.get("proposals"):
+        _, notes = arun.apply(Path(a.folder), Path(info["file"]))
+        out["ap_dung"] = notes
+    _print(out)
+    return 0
+
+
+def cmd_nhan_de_xuat(a) -> int:
+    from .aligners import run as arun
+    _, notes = arun.apply(Path(a.folder), Path(a.file))
+    _print(notes)
+    return 0
+
+
+def cmd_tham_do(a) -> int:
+    from .aligners.bench import BenchError, probe_segments
+    from .core.store import ProjectStore
+    folder = Path(a.folder)
+    f = folder / "tham-do.json"
+    if f.exists() and not a.lam_lai:
+        print(f"đã có {f.name} (--lam-lai để chọn lại)", file=sys.stderr)
+        return 2
+    p = ProjectStore(folder).load()
+    try:
+        segs = probe_segments(p)
+    except BenchError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    f.write_text(json.dumps({"revision": p["revision"], "segments": segs}, ensure_ascii=False, indent=1) + "\n",
+                 encoding="utf-8")
+    _print([{k: v for k, v in s.items() if k != "ids"} | {"tieng": len(s["ids"])} for s in segs])
+    return 0
+
+
+def cmd_chot_chuan(a) -> int:
+    from .aligners.bench import BenchError, freeze_gold
+    try:
+        g = freeze_gold(Path(a.folder), a.nguoi, checked_by=a.nguoi_kiem or "", probe=a.tham_do, note=a.ghi_chu or "")
+    except BenchError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    _print({"file": g["file"], "tieng_chuan": len(g["tokens"]), "tieng_khong_ro": len(g["unclear_ids"]),
+            "pham_vi": g["scope"], "sua": g["edit"]})
+    return 0
+
+
+def cmd_do_can(a) -> int:
+    from .aligners import bench
+    extra = {}
+    for x in a.du_doan or []:
+        if "=" not in x:
+            print(f"--du-doan cần dạng TÊN=đường-dẫn: {x}", file=sys.stderr)
+            return 2
+        k, v = x.split("=", 1)
+        extra[k] = Path(v)
+    try:
+        r = bench.run(Path(a.folder), gold=Path(a.chuan) if a.chuan else None, methods=[m for m in a.cach.split(",") if m],
+                      extra=extra, out_dir=Path(a.ra) if a.ra else None, song=a.bai,
+                      models_root=Path(a.mo_hinh) if a.mo_hinh else None, threads=a.luong, limit_mb=a.ram_toi_da,
+                      python=a.python, log=_log)
+    except bench.BenchError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    _print(r)
+    return 0
+
+
+def cmd_so_sanh(a) -> int:
+    """The same stretches, once per method, with the voice: for a listener to compare (labelled by method)"""
+    from .aligners import bench
+    from .aligners import run as arun
+    from .core.store import ProjectStore
+    from .render.package import preview, warning_spots
+    from .core.layout import load_template, template_dirs
+    folder = Path(a.folder)
+    st = ProjectStore(folder)
+    cur = st.load()
+    imp = st.imported()
+    f = folder / "tham-do.json"
+    if f.is_file():
+        segs = json.loads(f.read_text(encoding="utf-8"))["segments"]
+    else:
+        tpl = load_template(cur.get("template") or "moon-v1", template_dirs(folder))
+        segs = [{"kind": "cảnh báo", "from_ms": s["from_ms"], "to_ms": s["to_ms"]} for s in warning_spots(cur, tpl)]
+    states = {}
+    for m in [x for x in a.cach.split(",") if x]:
+        if m == "M1":
+            states[m] = imp
+        elif m == "hien-tai":
+            states[m] = cur
+        else:
+            try:
+                prop = arun.propose(folder, m, mode="all", base=imp, models_root=Path(a.mo_hinh) if a.mo_hinh else None)
+            except arun.AlignError as e:
+                print(f"{m}: {e}", file=sys.stderr)
+                continue
+            if prop.get("error"):
+                print(f"{m}: {prop['error']}", file=sys.stderr)
+                continue
+            import copy
+            q = copy.deepcopy(imp)
+            pred = bench.with_proposals(imp, prop)
+            for line in q["lines"]:
+                for t in line["tokens"]:
+                    t["start_ms"], t["end_ms"] = pred[t["id"]]["start_ms"], pred[t["id"]]["end_ms"]
+            states[m] = q
+    out = []
+    for s in segs[: a.so_doan]:
+        for m, q in states.items():
+            try:
+                r = preview(folder, s["from_ms"], s["to_ms"], audio="mix" if not a.nhac_dem else "backing",
+                            project=q, tag=m, out_dir=folder / "so-sanh")
+                out.append({"doan": s["kind"], "cach": m, "file": r["file"]})
+                _log(f"{s['kind']} {m}: {r['name']}")
+            except Exception as e:  # noqa: BLE001 - one bad clip does not stop the others
+                out.append({"doan": s["kind"], "cach": m, "loi": f"{type(e).__name__}: {e}"[:300]})
+                _log(f"{s['kind']} {m}: lỗi {e}")
+    _print(out)
+    return 0
 
 
 def cmd_lo(a) -> int:
@@ -462,6 +629,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--giay", type=int, default=None, help="chỉ giữ các câu trong chừng ấy giây đầu")
     s.add_argument("--hat-giong", type=int, default=7)
     s.add_argument("--bai", type=int, default=1, choices=(1, 2), help="1: bài 5 phút, 2: bài ngắn hơn, lời khác")
+    s.add_argument("--noi", action="store_true", help="giọng nói từng tiếng bằng espeak-ng thay cho âm tổng hợp")
     s.set_defaults(fn=cmd_bai_thu)
     s = sub.add_parser("cham")
     s.add_argument("gold")
@@ -497,6 +665,54 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--khong-mo-trinh-duyet", action="store_true")
     s.add_argument("--goc", nargs="*")
     s.set_defaults(fn=cmd_mo)
+    s = sub.add_parser("mo-hinh", help="K4: mô hình căn đã kiểm giấy phép (danh sách, thêm)")
+    s.add_argument("lenh", nargs="?", default="xem", choices=("xem", "them"))
+    s.add_argument("args", nargs="*")
+    s.add_argument("--nguoi-kiem", help="người đã kiểm giấy phép và nguồn")
+    s.add_argument("--phien-ban", help="bản (revision) của mô hình")
+    s.add_argument("--ghi-chu")
+    s.add_argument("--thu-muc", help="thư mục mô hình (mặc định BOKIN_MODELS hoặc ~/.bokin-karaoke/models)")
+    s.set_defaults(fn=cmd_mo_hinh)
+    for name, fn in (("can-tu-dong", cmd_can_tu_dong), ("do-can", cmd_do_can)):
+        s = sub.add_parser(name)
+        s.add_argument("folder")
+        if name == "can-tu-dong":
+            s.add_argument("--cach", required=True, help="duoi, hoặc tên mô hình (mo-hinh)")
+            s.add_argument("--pham-vi", default="canh-bao", choices=("canh-bao", "thieu", "tat-ca"))
+            s.add_argument("--ap-dung", action="store_true", help="nhận ngay các đề xuất (tiếng chưa khóa, chưa sửa)")
+        else:
+            s.add_argument("--cach", default="M1,duoi", help="các cách đo, cách nhau dấu phẩy: M1, duoi, tên mô hình")
+            s.add_argument("--chuan", help="tệp chuẩn (mặc định: bản mới nhất trong chuan/)")
+            s.add_argument("--du-doan", nargs="*", help="TÊN=dự án hoặc tệp (ví dụ M0=<dự án bấm tay>)")
+            s.add_argument("--ra", help="thư mục ghi benchmark.csv (mặc định do-can/ của dự án)")
+            s.add_argument("--bai", help="tên bài trong bảng")
+        s.add_argument("--mo-hinh", help="thư mục mô hình")
+        s.add_argument("--luong", type=int, default=2, help="số luồng CPU cho mô hình")
+        s.add_argument("--ram-toi-da", type=int, default=5000, help="MB; vượt thì dừng mô hình")
+        s.add_argument("--python", help="Python có thư viện mô hình (mặc định BOKIN_AI_PYTHON, .venv-ai)")
+        s.set_defaults(fn=fn)
+    s = sub.add_parser("nhan-de-xuat")
+    s.add_argument("folder")
+    s.add_argument("file")
+    s.set_defaults(fn=cmd_nhan_de_xuat)
+    s = sub.add_parser("tham-do")
+    s.add_argument("folder")
+    s.add_argument("--lam-lai", action="store_true")
+    s.set_defaults(fn=cmd_tham_do)
+    s = sub.add_parser("chot-chuan")
+    s.add_argument("folder")
+    s.add_argument("--nguoi", required=True)
+    s.add_argument("--nguoi-kiem")
+    s.add_argument("--tham-do", action="store_true", help="chỉ các đoạn thăm dò")
+    s.add_argument("--ghi-chu")
+    s.set_defaults(fn=cmd_chot_chuan)
+    s = sub.add_parser("so-sanh")
+    s.add_argument("folder")
+    s.add_argument("--cach", default="M1,hien-tai", help="M1, hien-tai, duoi, tên mô hình")
+    s.add_argument("--so-doan", type=int, default=4)
+    s.add_argument("--nhac-dem", action="store_true", help="tiếng là nhạc đệm (mặc định: bản có giọng)")
+    s.add_argument("--mo-hinh")
+    s.set_defaults(fn=cmd_so_sanh)
     s = sub.add_parser("lo")
     s.add_argument("lenh", choices=("them", "chay", "xem", "chay-lai", "huy"))
     s.add_argument("args", nargs="*")

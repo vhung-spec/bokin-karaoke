@@ -31,8 +31,18 @@
   `X-Bokin-Token`, GET media được `?t=`; kiểm Host, Origin; POST phải JSON; CSP chặt; chỉ trong thư mục `--goc`, khóa
   dự án dạng `"<số thứ tự gốc>/<đường dẫn tương đối>"`; một việc dựng một lúc). `bokin_karaoke/web/`: trang (chữ của
   người dùng chỉ vào DOM bằng `textContent`, không `innerHTML`; sửa gửi tuần tự theo revision, 409 thì tải lại).
+- `bokin_karaoke/aligners/` (K4, chỉ đề xuất, không bao giờ tự nhận): `windows.py` (cửa sổ câu ≤ 25 s có ngữ cảnh,
+  cộng gốc đúng một lần, câu không biết chỗ thì "thiếu" kèm lý do), `ctc.py` (Viterbi CTC numpy, không dùng
+  `torchaudio.functional.forced_align`), `refine.py` (đuôi theo năng lượng giọng), `registry.py` (mô hình đã kiểm giấy phép:
+  `KNOWN`, cấm `FORBIDDEN` CC BY-NC, chép vào thư mục mô hình với mã băm, `checked_by` bắt buộc), `worker.py` (chạy trong
+  `.venv-ai`, tiến trình riêng), `run.py` (`propose`: `duoi` trong tiến trình, mô hình qua worker, giới hạn RAM theo
+  `/proc`, tiếng < 40 ms bỏ, lệch > 150 ms ghi lý do, `_keep_order`: không chồng tiếng trong dòng; ghi `de-xuat/`),
+  `bench.py` (`probe_segments`, `freeze_gold` chỉ tiếng đã khóa, chỉ đọc, mã băm; `measure`, `benchmark.csv` chỉ thêm
+  dòng). Kết quả và quyết định: `docs/can-tu-dong.md`. `.venv-ai/`, `models/` không vào git.
+- `store.py` còn ghi `history/import.json.gz` (mốc nhập, M1, không bao giờ dọn) và `history/log.jsonl` (giờ, bản, thao
+  tác: phút thao tác). `media/sync.py`: tương quan thấp (≥ 0,15) mà ≥ 4 cửa sổ cùng lệch trong 10 ms thì nhận.
 - `bokin_karaoke/testing/synth.py`: bài thử tổng hợp có đáp án (lời tự viết; `variant` 2 là bài thứ hai;
-  `make_release` dựng bản duyệt giả). `trial.py`: lệnh `dung-thu` (K3, bài A–D, `bien-ban.md`).
+  `make_release` dựng bản duyệt giả; `spoken=True` giọng đọc espeak-ng cho K4). `trial.py`: lệnh `dung-thu` (K3, bài A–D, `bien-ban.md`).
 - `templates/`: `moon-v1` (như bộ mẫu), `tv-blue-v1`.
 - `tests/fixtures/starter/`: bộ mẫu của chủ (bản sao, kiểm thử độc lập; không sửa).
 
@@ -40,7 +50,9 @@
 - `.venv/bin/python -m pytest -q` (cần FFmpeg có libass, libx264, aac; bài trang cần Node + Playwright,
   `NODE_PATH=$(npm root -g)` nếu Playwright cài toàn cục).
 - Chấm màu bộ mẫu: `python tests/fixtures/starter/check_video.py <karaoke.mp4>` (chỉ cho đúng Bến đò trăng, mẫu moon-v1).
-- Máy phiên làm việc: Linux 4 CPU, không GPU, không vào được huggingface.co.
+- Máy phiên làm việc: Linux 4 CPU, không GPU. Mô hình K4 (whisper base/small, dragonSwing) tải được qua mạng của môi
+  trường (openaipublic.azureedge.net, huggingface.co, us.aws.cdn.hf.co); `.venv-ai` cài torch từ PyPI (download.pytorch.org
+  bị chặn). Không commit tệp mô hình.
 
 ## Nhánh
 - Phát triển trên nhánh được giao cho phiên; chưa có `main`.

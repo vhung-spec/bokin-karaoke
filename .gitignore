@@ -1,5 +1,7 @@
 # local environment and outputs
 .venv/
+.venv-ai/
+models/
 __pycache__/
 *.pyc
 .pytest_cache/

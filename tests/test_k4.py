@@ -1,0 +1,395 @@
+"""K4: automatic alignment as proposals, and the benchmark (benchmark.csv) against a gold made by ear.
+
+Models (M2 Whisper, M3 CTC) cannot be fetched on this machine: their plumbing is tested with a stand-in `stable_whisper`
+module that answers perfectly, and the CTC path search with made-up frame probabilities. None of this says how good a
+model is on a real singer.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import math
+import os
+import shutil
+import stat
+import sys
+import textwrap
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from bokin_karaoke.aligners import bench, ctc, refine, registry, windows
+from bokin_karaoke.aligners import run as arun
+from bokin_karaoke.core.store import ProjectStore
+from bokin_karaoke.importers.create import create_project
+from conftest import has_ffmpeg
+
+needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="cần FFmpeg")
+
+
+# --- CTC path search ---------------------------------------------------------------------------------------------------
+
+def _emissions(labels: list[int], vocab_n: int, sure: float = 0.9) -> np.ndarray:
+    lp = np.full((len(labels), vocab_n), math.log((1 - sure) / (vocab_n - 1)))
+    for t, k in enumerate(labels):
+        lp[t, k] = math.log(sure)
+    return lp
+
+
+def test_ctc_finds_the_frames_of_each_syllable():
+    vocab = {"<pad>": 0, "a": 1, "b": 2, "|": 3, "n": 4}
+    ids, ranges, unknown = ctc.targets(["ba", "an", "aa"], vocab)
+    assert ids == [2, 1, 3, 1, 4, 3, 1, 1] and ranges == [(0, 2), (3, 5), (6, 8)] and not unknown
+    # frames: blank blank b b a blank | a n n blank | a blank a blank
+    frames = [0, 0, 2, 2, 1, 0, 3, 1, 4, 4, 0, 3, 1, 0, 1, 0]
+    lp = _emissions(frames, 5)
+    spans = ctc.force_align(lp, ids, blank=0)
+    assert spans == [(2, 4), (4, 5), (6, 7), (7, 8), (8, 10), (11, 12), (12, 13), (14, 15)]
+    syl = ctc.syllable_spans(spans, ranges, lp, ids)
+    assert [(s["first_frame"], s["last_frame"]) for s in syl] == [(2, 5), (7, 10), (12, 15)]
+    assert all(0.85 < s["confidence"] <= 0.9 for s in syl)
+    # "aa" needs a blank between the two a's: 2 frames are too few for "a a"
+    assert ctc.force_align(_emissions([1, 1], 5), [1, 1], blank=0) is None
+
+
+def test_ctc_letters_the_model_does_not_know_are_reported():
+    vocab = {"<pad>": 0, "o": 1, "|": 2, "c": 3, "n": 4}
+    ids, ranges, unknown = ctc.targets(["còn", "xyz"], vocab)  # ò falls back to o; x y z unknown: no target
+    assert ids == [3, 1, 4] and ranges[1] == (3, 3) and set(unknown) == {"ò", "x", "y", "z"}
+
+
+# --- windows -------------------------------------------------------------------------------------------------------------
+
+def _project(lines: list[list[tuple[str, int | None, int | None]]], duration=60000) -> dict:
+    p = {"project_id": "x", "duration_ms": duration, "lines": []}
+    for i, toks in enumerate(lines, 1):
+        p["lines"].append({"id": f"L{i:02d}", "tokens": [
+            {"id": f"L{i:02d}T{k:02d}", "text": text, "start_ms": a, "end_ms": b, "locked": False}
+            for k, (text, a, b) in enumerate(toks, 1)]})
+    return p
+
+
+def test_windows_stay_in_known_bounds_and_add_the_start_once():
+    p = _project([
+        [("một", 1000, 1400), ("hai", 1500, 2000)],
+        [("ba", None, None), ("bốn", None, None)],  # no times: lies between the lines around it
+        [("năm", 9000, 9500), ("sáu", 9600, 10200)],
+        [("bảy", 40000, 40500)],
+    ])
+    wins, missing = windows.plan(p)
+    assert not missing
+    assert all(w["audio_to_ms"] - w["audio_from_ms"] <= windows.MAX_MS for w in wins)
+    first = wins[0]
+    assert first["lines"] == ["L01", "L02", "L03"] and first["audio_from_ms"] == 0
+    # results in seconds from the window's start -> backing ms, once; a time far outside the line is dropped
+    res = {first["key"]: [{"id": "L01T01", "start_s": 1.0, "end_s": 1.4}, {"id": "L01T02", "start_s": 1.52, "end_s": 2.0},
+                          {"id": "L02T01", "start_s": 4.0, "end_s": 4.3}, {"id": "L02T02", "start_s": 3.9, "end_s": 4.5},
+                          {"id": "L03T01", "start_s": 9.0, "end_s": 9.5}, {"id": "L03T02", "start_s": 30.0, "end_s": 31}]}
+    props, miss = windows.place(wins, res)
+    assert props["L01T02"]["start_ms"] == 1520 and props["L02T01"]["start_ms"] == 4000
+    assert "đảo thứ tự" in miss["L02T02"] and "ngoài câu" in miss["L03T02"]
+    # only the wanted tokens are sent; locked ones never
+    p["lines"][0]["tokens"][0]["locked"] = True
+    assert "L01T01" not in windows.wanted(p, "all")
+    assert windows.wanted(p, "missing") == {"L02T01", "L02T02"}
+
+
+def test_a_line_with_no_known_place_is_not_guessed():
+    p = _project([[("một", None, None)], [("hai", None, None)]], duration=120000)
+    wins, missing = windows.plan(p)
+    assert not wins and "đánh dấu đầu và cuối câu" in missing["L01T01"]
+
+
+# --- ends from the voice's energy ----------------------------------------------------------------------------------------
+
+def test_held_note_end_found_from_the_voice():
+    rate = 16000
+    x = np.zeros(6 * rate, np.float32)
+    t = np.arange(int(2.5 * rate)) / rate
+    x[rate: rate + len(t)] = 0.3 * np.sin(2 * np.pi * 220 * t)  # a note 1.0-3.5 s
+    x[int(3.6 * rate): int(4.0 * rate)] = 0.3 * np.sin(2 * np.pi * 330 * np.arange(int(0.4 * rate)) / rate)
+    x += np.random.default_rng(1).normal(0, 1e-4, len(x)).astype(np.float32)
+    env = refine.envelope_db(x, rate)
+    toks = [{"id": "A", "start_ms": 1000, "end_ms": 2000}, {"id": "B", "start_ms": 3600, "end_ms": 4000}]
+    got = refine.end_proposals(env, toks, 6000)
+    assert abs(got["A"]["end_ms"] - 3500) <= 30 and "B" not in got
+    # sung straight into the next syllable: no end to find, nothing proposed
+    toks = [{"id": "A", "start_ms": 1000, "end_ms": 2000}, {"id": "B", "start_ms": 2100, "end_ms": 3500}]
+    assert "A" not in refine.end_proposals(env, toks, 6000)
+
+
+# --- measuring -------------------------------------------------------------------------------------------------------------
+
+def test_measure_counts_every_gold_token_and_names_the_faults():
+    gold = {"duration_ms": 60000, "tokens": [
+        {"id": "a", "text": "một", "start_ms": 1000, "end_ms": 1500},
+        {"id": "b", "text": "hai", "start_ms": 2000, "end_ms": 4000},  # held 2 s
+        {"id": "c", "text": "ba", "start_ms": 5000, "end_ms": 5400},
+        {"id": "d", "text": "bốn", "start_ms": 6000, "end_ms": 6400}]}
+    pred = {"a": {"text": "một", "start_ms": 1030, "end_ms": 1500},
+            "b": {"text": "hai", "start_ms": 2010, "end_ms": 3100},  # held note ended early
+            "c": {"text": "ba", "start_ms": 9800, "end_ms": 10000}}  # jumped; d missing
+    m = bench.measure(gold, pred)
+    assert m["gold_n"] == 4 and m["matched"] == 3 and m["coverage"] == 0.75
+    assert m["classes"]["thiếu mốc"] == ["d"] and m["classes"]["nhảy chỗ >3 s"] == ["c"]
+    assert m["classes"]["đuôi ngân sớm >250 ms"] == ["b"] and m["structural"] == 1
+    assert m["verdict"].startswith("chưa đạt") and "bao phủ" in m["verdict"] and m["to_fix_per_100"] == 75.0
+
+
+# --- gold, benchmark, proposals on the test song -----------------------------------------------------------------------------
+
+@pytest.fixture()
+def song_project(short_song, tmp_path) -> Path:
+    folder = tmp_path / "du-an"
+    create_project(folder, title="Bài thử", backing=short_song / "dem.wav", lyrics=short_song / "loi.txt",
+                   timing=short_song / "suno-words.json", vocal=short_song / "giong.wav", mix=short_song / "co-giong.wav",
+                   project_id="bai-thu-tong-hop")
+    return folder
+
+
+@needs_ffmpeg
+def test_gold_is_only_what_a_person_locked_and_cannot_be_changed(song_project):
+    with pytest.raises(bench.BenchError, match="chưa có tiếng nào"):
+        bench.freeze_gold(song_project, "Người nghe")
+    st = ProjectStore(song_project)
+    p = st.load()
+    st.edit(p["revision"], [{"op": "lock", "ids": [t["id"] for t in p["lines"][0]["tokens"]]}])
+    g = bench.freeze_gold(song_project, "Người nghe", checked_by="Người kiểm")
+    assert len(g["tokens"]) == len(p["lines"][0]["tokens"]) and len(g["unclear_ids"]) > 0
+    assert g["edit"]["saves"] >= 1
+    f = Path(g["file"])
+    assert not (f.stat().st_mode & stat.S_IWUSR)
+    assert bench.load_gold(song_project)["sha256"] == g["sha256"]
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["tokens"][0]["start_ms"] += 100
+    os.chmod(f, 0o644)
+    f.write_text(json.dumps(d), encoding="utf-8")
+    with pytest.raises(bench.BenchError, match="đã bị sửa"):
+        bench.load_gold(f)
+
+
+@needs_ffmpeg
+def test_benchmark_rows_and_voice_ends_on_the_test_song(song_project, short_song, tmp_path):
+    out = tmp_path / "do"
+    r = bench.run(song_project, gold=short_song / "moc-chuan.json", methods=["M1", "duoi", "whisper-base"], out_dir=out,
+                  models_root=tmp_path / "khong-co-mo-hinh")
+    by = {m["method"]: m for m in r["methods"]}
+    assert "error" in by["whisper-base"]  # not installed here: a row says so, the others go on
+    rows = list(csv.DictReader(open(out / "benchmark.csv", encoding="utf-8-sig")))
+    m1 = next(x for x in rows if x["cach"] == "M1")
+    duoi = next(x for x in rows if x["cach"] == "duoi")
+    assert int(m1["ngan_n"]) > 0 and int(m1["ngan_duoi_p50_ms"]) > 400  # imported ends cut held notes short
+    assert int(duoi["ngan_duoi_p50_ms"]) < 60 and int(duoi["duoi_p90_ms"]) < int(m1["duoi_p90_ms"])
+    assert m1["dau_p50_ms"] == duoi["dau_p50_ms"]  # starts untouched
+    assert next(x for x in rows if x["cach"] == "whisper-base")["ket_qua_may_do"] == "không chạy được"
+    errs = list(csv.DictReader(open(out / "benchmark-loi.csv", encoding="utf-8-sig")))
+    assert any(e["cach"] == "M1" and e["loai_loi"] == "đuôi ngân sớm >250 ms" for e in errs)
+    # rows are added, never rewritten
+    bench.run(song_project, gold=short_song / "moc-chuan.json", methods=["M1"], out_dir=out)
+    assert len(list(csv.DictReader(open(out / "benchmark.csv", encoding="utf-8-sig")))) == len(rows) + 1
+
+
+@needs_ffmpeg
+def test_proposals_skip_locked_and_edited_tokens_and_undo(song_project):
+    st = ProjectStore(song_project)
+    p = st.load()
+    held = [t for line in p["lines"] for t in line["tokens"] if t["id"] == line["tokens"][-1]["id"]]
+    st.edit(p["revision"], [{"op": "lock", "ids": [held[0]["id"]]}])
+    info = arun.propose(song_project, "duoi", mode="all")
+    assert held[0]["id"] not in info["proposals"] and info["proposed"] > 0
+    first = next(iter(info["proposals"]))
+    p = st.load()
+    t = next(t for line in p["lines"] for t in line["tokens"] if t["id"] == first)
+    st.edit(p["revision"], [{"op": "set_token", "id": first, "end_ms": t["end_ms"] + 20}])  # edited meanwhile
+    p, notes = arun.apply(song_project, Path(info["file"]))
+    assert any(f"{first}: đã sửa sau khi gửi căn" in n for n in notes)
+    changed = [t for line in p["lines"] for t in line["tokens"] if t.get("source") == "ai"]
+    assert changed and all(any("nghe kiểm" in r for r in t["review_reasons"]) for t in changed)
+    back = st.undo(p["revision"])
+    assert not [t for line in back["lines"] for t in line["tokens"] if t.get("source") == "ai"]
+
+
+def test_proposals_never_overlap_inside_a_line():
+    def tok(i, s, e):
+        return {"id": f"T{i}", "text": "la", "start_ms": s, "end_ms": e}
+
+    def prop(s, e):
+        return {"start_ms": s, "end_ms": e, "reasons": ["máy đề xuất"]}
+
+    p = {"lines": [{"id": "L1", "tokens": [tok(1, 1000, 1300), tok(2, 1300, 1600), tok(3, 1600, 2000)]},
+                   {"id": "L2", "tokens": [tok(4, 1900, 2300)]}]}  # another line may overlap: not checked
+    proposals = {"T1": prop(1000, 1450), "T2": prop(1400, 1700), "T3": prop(1610, 1800)}
+    missing = {}
+    arun._keep_order(p, proposals, missing)
+    assert proposals["T1"]["end_ms"] == 1400 and "đuôi cắt tại tiếng sau" in proposals["T1"]["reasons"][-1]
+    assert proposals["T2"]["end_ms"] == 1610 and proposals["T3"] == prop(1610, 1800)
+    assert not missing
+    # a start before an unproposed neighbour's end: the start is never moved, the proposal goes
+    proposals = {"T2": prop(1250, 1600)}
+    arun._keep_order(p, proposals, missing)
+    assert not proposals and "bắt đầu trước khi tiếng trước kết thúc (-50 ms)" in missing["T2"]
+    # an end over an unproposed next start that cannot give way (too little left) goes too
+    missing = {}
+    proposals = {"T2": prop(1500, 1700)}
+    arun._keep_order(p, proposals, missing)
+    assert proposals["T2"]["end_ms"] == 1600 and not missing
+    proposals = {"T2": prop(1590, 1700)}
+    arun._keep_order(p, proposals, missing)
+    assert not proposals and missing["T2"] == "đuôi chồng tiếng sau: bỏ"
+
+
+@needs_ffmpeg
+def test_probe_segments(long_song, tmp_path):
+    folder = tmp_path / "dai"
+    create_project(folder, title="Bài thử", backing=long_song / "dem.wav", lyrics=long_song / "loi.txt",
+                   timing=long_song / "suno-words.json", project_id="bai-thu-tong-hop")
+    segs = bench.probe_segments(ProjectStore(folder).load())
+    kinds = [s["kind"] for s in segs]
+    assert len(segs) == 4 and set(kinds) == {"vào đầu", "vào lại sau nhạc dạo", "ngân hoặc lấy hơi", "đoạn cuối"}
+    assert all(15000 <= s["to_ms"] - s["from_ms"] <= 25000 and s["ids"] for s in segs)
+    assert all(a["to_ms"] <= b["from_ms"] for a, b in zip(segs, segs[1:]))
+
+
+# --- models: licence, hash, own process, memory ceiling ----------------------------------------------------------------------
+
+FAKE = textwrap.dedent('''
+    """Stand-in for stable-ts in tests: answers perfectly from the song's answer file (never a real model)"""
+    import json, os, time, wave
+    import numpy as np
+
+    class _W:
+        def __init__(self, word, start, end):
+            self.word, self.start, self.end, self.probability = word, start, end, 0.9
+
+    class _Seg:
+        def __init__(self, words):
+            self.words = words
+
+    class _Res:
+        def __init__(self, words):
+            self.segments = [_Seg(words)]
+
+    class _Model:
+        def __init__(self):
+            with wave.open(os.environ["FAKE_AUDIO"], "rb") as w:
+                self.full = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
+            p = json.load(open(os.environ["FAKE_ANSWER"], encoding="utf-8"))
+            self.answer = [t for line in p["lines"] for t in line["tokens"]]
+
+        def align(self, seg, text, language=None, **kw):
+            k = int(np.flatnonzero(np.abs(seg) > 1e-3)[0])
+            cands = np.flatnonzero(self.full == seg[k])
+            off = next(int(c) - k for c in cands if np.array_equal(self.full[c - k: c - k + len(seg)], seg))
+            a, b = off / 16000 * 1000, (off + len(seg)) / 16000 * 1000
+            got = [t for t in self.answer if a <= t["start_ms"] and t["end_ms"] <= b]
+            return _Res([_W(" " + t["text"], (t["start_ms"] - a) / 1000, (t["end_ms"] - a) / 1000) for t in got])
+
+    def load_model(path, device=None, **kw):
+        assert os.path.isfile(path), path
+        if os.environ.get("FAKE_HOG"):
+            hog = np.ones(80_000_000)  # about 640 MB
+            time.sleep(5)
+        return _Model()
+''')
+
+
+@pytest.fixture()
+def fake_models(tmp_path, monkeypatch) -> Path:
+    mods = tmp_path / "mods" / "stable_whisper"
+    mods.mkdir(parents=True)
+    (mods / "__init__.py").write_text(FAKE, encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(mods.parent))
+    src = tmp_path / "tai-ve"
+    src.mkdir()
+    (src / "base.pt").write_bytes(b"not really weights")
+    root = tmp_path / "models"
+    registry.add("whisper-base", src, checked_by="Người kiểm giấy phép", revision="thu", root=root)
+    return root
+
+
+def test_only_checked_models_and_never_non_commercial_ones(tmp_path):
+    src = tmp_path / "w"
+    src.mkdir()
+    (src / "config.json").write_text('{"_name_or_path": "nguyenvulebinh/wav2vec2-base-vi-vlsp2020"}')
+    for f in ("vocab.json", "preprocessor_config.json", "pytorch_model.bin"):
+        (src / f).write_text("{}")
+    with pytest.raises(registry.ModelError, match="CC BY-NC"):
+        registry.add("dragonswing-vi", src, checked_by="A", root=tmp_path / "m")
+    with pytest.raises(registry.ModelError, match="chưa có trong danh sách"):
+        registry.add("whisperx-vi", src, checked_by="A", root=tmp_path / "m")
+    with pytest.raises(registry.ModelError, match="người đã kiểm"):
+        registry.add("whisper-base", src, checked_by=" ", root=tmp_path / "m")
+
+
+@needs_ffmpeg
+def test_whisper_path_in_its_own_process(song_project, short_song, fake_models, monkeypatch):
+    p = ProjectStore(song_project).load()
+    audio, role = arun.voice_file(p, song_project)
+    assert role == "vocal_guide"
+    monkeypatch.setenv("FAKE_AUDIO", str(audio))
+    monkeypatch.setenv("FAKE_ANSWER", str(short_song / "moc-chuan.json"))
+    info = arun.propose(song_project, "whisper-base", mode="all", models_root=fake_models, python=sys.executable)
+    assert info["ok"], info.get("error")
+    assert info["model"]["checked_by"] == "Người kiểm giấy phép" and info["peak_rss_mb"]
+    answer = {t["id"]: t for line in json.load(open(short_song / "moc-chuan.json", encoding="utf-8"))["lines"]
+              for t in line["tokens"]}
+    props = info["proposals"]
+    assert len(props) >= 0.9 * len(answer), info["missing"]
+    assert all(abs(v["start_ms"] - answer[k]["start_ms"]) <= 1 for k, v in props.items())
+    assert any("lệch" in r for v in props.values() for r in v["reasons"])  # disagreements with Suno flagged
+    # benchmarked twice: what the model gave alone, and with M1 filling its gaps
+    out = song_project / "do-thu"
+    bench.run(song_project, gold=short_song / "moc-chuan.json", methods=["whisper-base"], out_dir=out,
+              models_root=fake_models, python=sys.executable)
+    rows = {r["cach"]: r for r in csv.DictReader(open(out / "benchmark.csv", encoding="utf-8-sig"))
+            if r["doan"] == "cả phạm vi chuẩn"}
+    assert set(rows) == {"whisper-base", "whisper-base+M1"}
+    assert float(rows["whisper-base"]["bao_phu_pct"]) == round(100 * len(props) / len(answer), 1)
+    assert float(rows["whisper-base+M1"]["bao_phu_pct"]) == 100.0
+
+
+@needs_ffmpeg
+def test_a_model_that_fails_leaves_the_project_as_it_was(song_project, short_song, fake_models, tmp_path, monkeypatch):
+    before = (song_project / "project.json").read_bytes()
+    # too much memory: stopped by the ceiling
+    monkeypatch.setenv("FAKE_HOG", "1")
+    monkeypatch.setenv("FAKE_AUDIO", "x")
+    monkeypatch.setenv("FAKE_ANSWER", "x")
+    info = arun.propose(song_project, "whisper-base", mode="all", models_root=fake_models, python=sys.executable,
+                        limit_mb=300)
+    assert not info["ok"] and "vượt giới hạn RAM" in info["error"] and not info["proposals"]
+    # the library is not installed
+    monkeypatch.delenv("FAKE_HOG")
+    monkeypatch.setenv("PYTHONPATH", "")
+    info = arun.propose(song_project, "whisper-base", mode="all", models_root=fake_models, python=sys.executable)
+    assert "chưa cài thư viện" in info["error"]
+    # a model file changed after it was checked
+    (fake_models / "whisper-base" / "base.pt").write_bytes(b"other bytes")
+    info = arun.propose(song_project, "whisper-base", mode="all", models_root=fake_models, python=sys.executable)
+    assert "khác mã băm" in info["error"]
+    assert (song_project / "project.json").read_bytes() == before
+
+
+@needs_ffmpeg
+def test_align_from_the_editor(song_project, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from bokin_karaoke.api.server import create_app
+    root = song_project.parent
+    c = TestClient(create_app([root], "ma-thu-0123456789", 8791), base_url="http://127.0.0.1:8791")
+    h = {"X-Bokin-Token": "ma-thu-0123456789"}
+    st = c.get("/api/state", headers=h).json()
+    assert st["aligners"][0]["id"] == "duoi"
+    key = f"0/{song_project.name}"
+    assert c.post("/api/align", headers=h, json={"key": key, "method": "whisper-small"}).status_code == 400
+    j = c.post("/api/align", headers=h, json={"key": key, "method": "duoi", "mode": "all"}).json()["job"]
+    import time
+    for _ in range(100):
+        v = c.get(f"/api/jobs/{j}", headers=h).json()
+        if v["state"] in ("done", "failed"):
+            break
+        time.sleep(0.1)
+    assert v["state"] == "done" and v["result"]["proposed"] > 0, v
+    p = ProjectStore(song_project).load()
+    assert any(t.get("source") == "ai" for line in p["lines"] for t in line["tokens"])
