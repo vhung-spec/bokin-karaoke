@@ -22,12 +22,17 @@
 - `bokin_karaoke/media/`: `probe.py` (ffprobe, giải mã), `sync.py` (tương quan chéo trên các cửa sổ 8 s có tiếng).
 - `bokin_karaoke/render/`: `video.py` (FFmpeg, đo chữ đã vẽ trên nền magenta, kiểm MP4), `package.py` (xuất trong thư
   mục tạm rồi đổi tên, không ghi đè; xem thử).
+- `bokin_karaoke/api/server.py`: máy chủ màn biên tập (FastAPI, chỉ 127.0.0.1; mã phiên trong `/#t=`, header
+  `X-Bokin-Token`, GET media được `?t=`; kiểm Host, Origin; POST phải JSON; CSP chặt; chỉ trong thư mục `--goc`, khóa
+  dự án dạng `"<số thứ tự gốc>/<đường dẫn tương đối>"`; một việc dựng một lúc). `bokin_karaoke/web/`: trang (chữ của
+  người dùng chỉ vào DOM bằng `textContent`, không `innerHTML`; sửa gửi tuần tự theo revision, 409 thì tải lại).
 - `bokin_karaoke/testing/synth.py`: bài thử tổng hợp có đáp án (lời tự viết).
 - `templates/`: `moon-v1` (như bộ mẫu), `tv-blue-v1`.
 - `tests/fixtures/starter/`: bộ mẫu của chủ (bản sao, kiểm thử độc lập; không sửa).
 
 ## Kiểm tra
-- `.venv/bin/python -m pytest -q` (cần FFmpeg có libass, libx264, aac).
+- `.venv/bin/python -m pytest -q` (cần FFmpeg có libass, libx264, aac; bài trang cần Node + Playwright,
+  `NODE_PATH=$(npm root -g)` nếu Playwright cài toàn cục).
 - Chấm màu bộ mẫu: `python tests/fixtures/starter/check_video.py <karaoke.mp4>` (chỉ cho đúng Bến đò trăng, mẫu moon-v1).
 - Máy phiên làm việc: Linux 4 CPU, không GPU, không vào được huggingface.co.
 

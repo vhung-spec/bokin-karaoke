@@ -3,8 +3,29 @@
 Làm video karaoke nhạc vàng, bolero: chữ chạy từng tiếng theo giọng hát, hai hàng xen kẽ, chấm báo vào, nhạc dạo. Chạy
 trên máy, không cần GPU, không cần mạng, không gọi dịch vụ trả phí.
 
-Trạng thái: **K0, K1 xong** (xuất một bài bằng lệnh). K2 (màn biên tập bằng tai), K3–K5 đang làm. Xem
+Trạng thái: **K0, K1, K2 xong** (xuất một bài bằng lệnh; màn biên tập bằng tai). K3–K5 đang làm. Xem
 `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
+
+## Màn biên tập (dùng hằng ngày)
+
+```bash
+.venv/bin/python -m bokin_karaoke mo --goc "D:\Karaoke"
+```
+
+Trình duyệt mở trang `http://127.0.0.1:8765/#t=...` (chỉ máy này mở được; mã sau `#t=` đổi mỗi lần chạy, đừng gửi cho
+người khác). `--goc` là thư mục làm việc (ghi được nhiều thư mục sau `--goc`; không ghi thì là thư mục đang đứng); trang chỉ đọc, ghi trong các thư mục đó.
+
+- **Tạo bài mới**: chọn thư mục, đặt vai cho từng tệp (Nhạc đệm, Lời, Mốc, Có giọng, Giọng, Nền, Logo), điền tên,
+  bấm Tạo dự án. Có bản duyệt BOKIN thì bấm "Đọc bản duyệt" để app đề xuất vai (kiểm mã băm).
+- **Nghe**: Space phát/dừng; 1, 2, 3 đổi nguồn Nhạc đệm / Giọng / Có giọng tại đúng chỗ đang nghe; tốc độ 0,5×, 0,75×,
+  1×; ← → lùi/tới 2 giây; L lặp dòng đang chọn; P nghe tiếng đang chọn.
+- **Đặt mốc bằng tai**: T bấm đầu tiếng kế tiếp (đuôi tiếng trước nếu chưa có); giữ H: nhấn là đầu, nhả là đuôi;
+  [ và ] đặt đầu/đuôi tiếng đang chọn tại chỗ đang nghe; Alt+← → dời chỗ vào 10 ms (Shift: 50 ms). Kéo cạnh hoặc thân
+  tiếng trên sóng. K khóa tiếng (kết quả tự động sau này không đè). "Đo trễ" đo độ trễ tay + loa (8 tiếng tích).
+- **Sửa lời**: tách/gộp tiếng, chia/gộp dòng, sửa lời dòng (giữ mốc các tiếng không đổi).
+- Mỗi thao tác lưu ngay (bản số mấy hiện trên thanh trên). Ctrl+Z / Ctrl+Y hoàn tác, làm lại, cả sau khi mở lại.
+- **Cần nghe kiểm**: ba vùng đáng nghe nhất, bấm để nghe đúng chỗ; danh sách đủ ở "Tất cả mục kiểm".
+- **Xem thử 15 s** quanh chỗ đang nghe (cùng chữ, phông, bộ lọc như bản cuối); **Xuất…** chọn mẫu, bản hát mẫu.
 
 ## Cài đặt (một lần)
 
@@ -44,7 +65,7 @@ Trên Windows: `.venv\Scripts\pip install -r requirements.txt`. FFmpeg đặt �
 
 2. Kiểm: `.venv/bin/python -m bokin_karaoke kiem "Du an/Ten bai" --chinh-thuc`. Ba vùng đáng nghe nhất ở đầu kết quả.
 
-3. Sửa (màn biên tập sẽ làm thay ở K2), ví dụ chia một dòng quá dài:
+3. Sửa (hoặc dùng màn biên tập), ví dụ chia một dòng quá dài:
 
    ```bash
    .venv/bin/python -m bokin_karaoke sua "Du an/Ten bai" '{"op": "split_line", "line_id": "L15", "before": "L15T09"}'
@@ -98,7 +119,9 @@ khác lần hát, hai bản mix có dấu nhận diện khác nhau. Chỉ để 
 .venv/bin/python -m pytest -q
 ```
 
-`tests/test_core.py` (không cần FFmpeg) và `tests/test_export.py` (cần FFmpeg, ~3 phút). Gồm bộ mẫu Bến đò trăng (13
+`tests/test_core.py` (không cần FFmpeg), `tests/test_export.py` (cần FFmpeg, ~3 phút), `tests/test_editor.py` (máy
+chủ của màn biên tập: mã phiên, chặn trang lạ, thư mục ngoài; tạo, sửa, xung đột, hoàn tác; và trang thật trong
+Chromium: bấm T theo nhạc, kéo trên sóng, Alt+←, Ctrl+Z, khóa, mở lại; cần Node và Playwright). Gồm bộ mẫu Bến đò trăng (13
 bài thử của bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:
 
 | Ca | Bài kiểm |
@@ -118,7 +141,8 @@ bài thử của bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và
 | T13 không mạng, không GPU | `test_t13_*` |
 | T14 thay nền, logo | `test_t14_*` |
 
-T11 phần "seek, 0,75×" và T06 phần "nút nghe đúng đoạn" thuộc màn biên tập (K2).
+T11 phần "seek, 0,75×": đổi nguồn giữ vị trí, 0,75× đo được 0,75 (thử bằng tay trong Chromium). T06 phần "nút nghe
+đúng đoạn": mỗi mục kiểm có tiếng và giờ, bấm là nghe đúng chỗ (`test_t06_issues_carry_where_to_listen`).
 
 ## Giấy phép
 

@@ -19,6 +19,7 @@ bokin_karaoke = ["templates/*.json", "web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+norecursedirs = ["fixtures"]
 addopts = "-ra"
 
 [tool.ruff]

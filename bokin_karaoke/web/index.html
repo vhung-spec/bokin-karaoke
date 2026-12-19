@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BOKIN Karaoke Studio</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="noToken" class="screen" hidden>
+  <h1>BOKIN Karaoke Studio</h1>
+  <p>Trang này cần mã phiên. Mở app bằng lệnh <code>python -m bokin_karaoke mo</code> trên máy này rồi dùng đường dẫn nó in ra.</p>
+</div>
+
+<div id="home" class="screen" hidden>
+  <header class="bar">
+    <b class="brand">BOKIN <span>KARAOKE STUDIO</span></b>
+    <span id="homeInfo" class="muted"></span>
+  </header>
+  <div class="home-grid">
+    <section class="card">
+      <h2>Dự án</h2>
+      <p class="muted">Mở lại một bài: mọi mốc đã lưu sau mỗi thao tác.</p>
+      <table id="projects" class="list"><thead><tr><th>Bài</th><th>Thư mục</th><th>Đã có mốc</th><th>Bản</th><th></th></tr></thead><tbody></tbody></table>
+      <p id="noProjects" class="muted" hidden>Chưa có dự án nào trong thư mục làm việc.</p>
+    </section>
+    <section class="card">
+      <h2>Tạo bài mới</h2>
+      <div class="row">
+        <label>Thư mục làm việc <select id="rootSel"></select></label>
+        <button id="upDir" type="button">↑ Lên</button>
+        <span id="curDir" class="path"></span>
+      </div>
+      <div id="dirWarn" class="warn" hidden></div>
+      <div class="browse">
+        <ul id="dirs" class="dirs"></ul>
+        <table id="files" class="list"><thead><tr><th>Tệp</th><th>Loại</th><th>Dùng làm</th></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="row">
+        <button id="readRelease" type="button" hidden>Đọc bản duyệt BOKIN ở thư mục này</button>
+        <span id="releaseInfo" class="muted"></span>
+      </div>
+      <div class="form">
+        <label>Tên bài <input id="newTitle" maxlength="120" placeholder="Tên bài hát"></label>
+        <label>Tông <input id="newKey" maxlength="40" placeholder="La thứ"></label>
+        <label>Mẫu <select id="newTemplate"></select></label>
+        <label>Thư mục dự án (tạo trong thư mục đang xem) <input id="newFolder" maxlength="60" placeholder="karaoke-ten-bai"></label>
+        <label>Mốc lệch so với nhạc đệm (ms) <input id="newOffset" type="number" value="0" step="10"></label>
+        <label><input id="newHint" type="checkbox"> Mốc của lần hát khác (chỉ là gợi ý)</label>
+        <label class="wide">Lời (nếu chưa có tệp .txt) <textarea id="newLyrics" rows="5" placeholder="[Phiên khúc 1]&#10;Dòng một&#10;Dòng hai"></textarea></label>
+      </div>
+      <div class="row"><button id="create" class="primary" type="button">Tạo dự án</button><span id="createMsg"></span></div>
+    </section>
+  </div>
+</div>
+
+<div id="editor" class="screen" hidden>
+  <header class="bar">
+    <button id="backHome" type="button" title="Về danh sách">☰</button>
+    <b id="songTitle" class="title"></b>
+    <span id="saveState" class="pill"></span>
+    <button id="undo" type="button" title="Hoàn tác (Ctrl+Z)">↶</button>
+    <button id="redo" type="button" title="Làm lại (Ctrl+Y)">↷</button>
+    <span class="grow"></span>
+    <span id="issueCount" class="pill"></span>
+    <button id="previewBtn" type="button" title="Dựng thử 15 giây quanh vị trí đang nghe">Xem thử 15 s</button>
+    <button id="exportBtn" class="primary" type="button">Xuất…</button>
+  </header>
+
+  <div class="transport">
+    <button id="play" type="button" title="Phát / dừng (Space)">▶</button>
+    <span id="clock" class="clock">0:00.000</span>
+    <span class="seg" id="sources" role="group" aria-label="Nguồn nghe"></span>
+    <label>Tốc độ <select id="rate"><option value="0.5">0,5×</option><option value="0.75">0,75×</option><option value="1" selected>1×</option></select></label>
+    <label title="Trừ vào mốc khi bấm phím lúc đang phát">Bù trễ <input id="latency" type="number" step="5" min="0" max="400" value="0"> ms</label>
+    <button id="calib" type="button">Đo trễ</button>
+    <button id="loopBtn" type="button" title="Lặp dòng đang chọn (L)">Lặp dòng</button>
+    <label>Thu phóng <input id="zoom" type="range" min="20" max="600" value="120"></label>
+    <span id="mode" class="muted"></span>
+  </div>
+
+  <div class="timeline-wrap"><canvas id="timeline" height="230"></canvas></div>
+
+  <div class="work">
+    <section id="lyricsPane" class="pane">
+      <div id="lines"></div>
+    </section>
+    <aside class="pane side">
+      <div class="card" id="tokCard">
+        <h3>Tiếng đang chọn</h3>
+        <div id="tokEmpty" class="muted">Bấm một tiếng trong lời hoặc trên sóng.</div>
+        <div id="tokBox" hidden>
+          <div class="tokname"><b id="tokText"></b> <span id="tokId" class="muted"></span> <span id="tokSrc" class="pill"></span></div>
+          <div class="form two">
+            <label>Đầu (ms) <input id="tokStart" type="number" step="10"></label>
+            <label>Đuôi (ms) <input id="tokEnd" type="number" step="10"></label>
+          </div>
+          <label><input id="tokLock" type="checkbox"> Khóa (K)</label>
+          <ul id="tokReasons" class="reasons"></ul>
+          <div class="btns">
+            <button id="bStart" type="button" title="[">Đặt đầu tại đây</button>
+            <button id="bEnd" type="button" title="]">Đặt đuôi tại đây</button>
+            <button id="bListen" type="button" title="P">Nghe tiếng này</button>
+            <button id="bClear" type="button">Xóa mốc</button>
+            <button id="bMergeTok" type="button">Gộp với tiếng sau</button>
+            <button id="bSplitTok" type="button">Tách tiếng (theo khoảng trắng)</button>
+            <button id="bSplitLine" type="button">Chia dòng từ tiếng này</button>
+            <button id="bMergeLine" type="button">Gộp dòng với dòng sau</button>
+          </div>
+          <label class="wide">Lời của dòng <input id="lineText" maxlength="300"></label>
+          <button id="bLineText" type="button">Lưu lời dòng (giữ mốc các tiếng không đổi)</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Cần nghe kiểm</h3>
+        <ol id="risky" class="risky"></ol>
+        <details><summary>Tất cả mục kiểm (<span id="allCount">0</span>)</summary><ul id="allIssues" class="issues"></ul></details>
+        <div class="btns"><button id="bFillEnds" type="button">Đuôi tạm cho tiếng chưa có đuôi</button></div>
+      </div>
+      <div class="card" id="previewCard" hidden>
+        <h3>Xem thử</h3>
+        <div id="previewMsg" class="muted"></div>
+        <video id="previewVideo" controls playsinline hidden></video>
+      </div>
+      <div class="card">
+        <h3>Phím tắt</h3>
+        <dl class="keys">
+          <dt>Space</dt><dd>phát / dừng</dd>
+          <dt>T</dt><dd>bấm đầu tiếng kế tiếp (đuôi tiếng trước nếu chưa có)</dd>
+          <dt>H (giữ)</dt><dd>nhấn: đầu tiếng, nhả: đuôi tiếng</dd>
+          <dt>[ ]</dt><dd>đặt đầu / đuôi tiếng đang chọn</dd>
+          <dt>Alt+← →</dt><dd>dời chỗ vào của tiếng 10 ms, kéo theo đuôi tiếng trước nếu liền nhau (thêm Shift: 50 ms)</dd>
+          <dt>N / B</dt><dd>tiếng sau / trước</dd>
+          <dt>← →</dt><dd>lùi / tới 2 giây</dd>
+          <dt>L</dt><dd>lặp dòng đang chọn</dd>
+          <dt>K</dt><dd>khóa / mở khóa</dd>
+          <dt>P</dt><dd>nghe tiếng đang chọn</dd>
+          <dt>1 2 3</dt><dd>nghe đệm / giọng / có giọng</dd>
+          <dt>Ctrl+Z, Ctrl+Y</dt><dd>hoàn tác, làm lại</dd>
+        </dl>
+      </div>
+    </aside>
+  </div>
+
+  <dialog id="exportDlg">
+    <h3>Xuất video</h3>
+    <label>Mẫu <select id="expTemplate"></select></label>
+    <label><input id="expGuide" type="checkbox"> Cả bản hát mẫu (tiếng là bản có giọng đã duyệt)</label>
+    <label><input id="expDraft" type="checkbox"> Bản nháp (xuất được cả khi còn tiếng chưa có mốc; lỗi khác vẫn chặn)</label>
+    <p id="expState" class="muted"></p>
+    <div id="expProgress" hidden><progress id="expBar" max="1" value="0"></progress> <span id="expPct"></span></div>
+    <ul id="expLog" class="log"></ul>
+    <div id="expResult"></div>
+    <div class="btns">
+      <button id="expGo" class="primary" type="button">Xuất</button>
+      <button id="expCancel" type="button">Dừng</button>
+      <button id="expClose" type="button">Đóng</button>
+    </div>
+  </dialog>
+
+  <dialog id="calibDlg">
+    <h3>Đo độ trễ khi bấm</h3>
+    <p>Bấm <b>Bắt đầu</b>, rồi nhấn phím <b>Space</b> đúng lúc nghe mỗi tiếng "tích" (8 tiếng).</p>
+    <p id="calibMsg" class="muted"></p>
+    <div class="btns"><button id="calibGo" type="button" class="primary">Bắt đầu</button><button id="calibClose" type="button">Đóng</button></div>
+  </dialog>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<audio id="a_backing" preload="auto"></audio>
+<audio id="a_vocal_guide" preload="auto"></audio>
+<audio id="a_mix" preload="auto"></audio>
+<script src="/static/app.js"></script>
+</body>
+</html>
