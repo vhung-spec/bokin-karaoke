@@ -1,6 +1,6 @@
 [project]
 name = "bokin-karaoke"
-version = "0.5.2"
+version = "0.5.3"
 description = "BOKIN Karaoke Studio: video karaoke nhạc vàng, bolero (chữ chạy từng tiếng)"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "fastapi>=0.110", "uvicorn>=0.29", "pillow>=10", "fonttools>=4.47"]

@@ -116,7 +116,7 @@ def files_to_pack(root: Path = ROOT) -> list[Path]:
     except (OSError, subprocess.CalledProcessError):
         raise PackError("cần git để biết tệp nào thuộc app (đóng gói từ bản lấy bằng git)") from None
     names = [x.decode("utf-8") for x in out.split(b"\0") if x]
-    return [root / n for n in names if n not in LEFT_OUT and (root / n).is_file()]
+    return [root / n for n in names if n not in LEFT_OUT and not n.startswith(".github/") and (root / n).is_file()]
 
 
 def check_files(files: list[Path], root: Path = ROOT) -> list[str]:

@@ -1,0 +1,84 @@
+# Windows check on a GitHub-hosted machine (not the owner's machine): made-up songs only, never real data.
+# Machine check, the whole test suite, the batch trial (killed half way and recovered) and the production trial, all
+# in folders with Vietnamese names.
+name: windows
+
+on:
+  push:
+    branches: ["claude/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: FFmpeg
+        run: |
+          choco install ffmpeg -y --no-progress
+          ffmpeg -hide_banner -version | Select-Object -First 3
+      - name: Python environment (the app's own)
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python -m pip install --upgrade pip
+          .venv\Scripts\pip install -r requirements.txt
+      - name: Playwright for the page tests
+        run: |
+          npm install -g playwright@1
+          npx playwright install chromium
+      - name: Machine check (kiem-may)
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\bao-cao" | Out-Null
+          .venv\Scripts\python -m bokin_karaoke kiem-may | Tee-Object "$env:RUNNER_TEMP\bao-cao\kiem-may.json"
+      - name: Tests (temporary folders with Vietnamese names)
+        run: |
+          $t = Join-Path $env:RUNNER_TEMP "Thư mục thử"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          .venv\Scripts\python -m pytest -q --basetemp "$t\pytest" -p no:cacheprovider 2>&1 | Tee-Object "$env:RUNNER_TEMP\bao-cao\pytest.txt"
+          $code = $LASTEXITCODE
+          "pytest: $([math]::Round($sw.Elapsed.TotalSeconds)) s" | Tee-Object -Append "$env:RUNNER_TEMP\bao-cao\thoi-gian.txt"
+          exit $code
+      - name: Batch trial, killed half way (lo-thu)
+        if: always()
+        run: |
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          .venv\Scripts\python -m bokin_karaoke lo-thu "$env:RUNNER_TEMP\Lô thử tiếng Việt" 2>&1 | Tee-Object "$env:RUNNER_TEMP\bao-cao\lo-thu.txt"
+          $code = $LASTEXITCODE
+          "lo-thu: $([math]::Round($sw.Elapsed.TotalSeconds)) s" | Tee-Object -Append "$env:RUNNER_TEMP\bao-cao\thoi-gian.txt"
+          exit $code
+      - name: Production trial, songs A-D (dung-thu)
+        if: always()
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "Dựng thử Bến đò"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          .venv\Scripts\python -m bokin_karaoke dung-thu $out 2>&1 | Tee-Object "$env:RUNNER_TEMP\bao-cao\dung-thu.txt"
+          $code = $LASTEXITCODE
+          "dung-thu: $([math]::Round($sw.Elapsed.TotalSeconds)) s" | Tee-Object -Append "$env:RUNNER_TEMP\bao-cao\thoi-gian.txt"
+          Get-ChildItem -Recurse $out -Include bien-ban.md | Copy-Item -Destination "$env:RUNNER_TEMP\bao-cao\"
+          Get-ChildItem -Recurse $out -Include *.mp4 | ForEach-Object {
+            ffprobe -v error -show_entries format=duration,size:stream=codec_name,width,height,r_frame_rate -of json $_.FullName |
+              Out-File -Append -Encoding utf8 "$env:RUNNER_TEMP\bao-cao\mp4.txt"
+            $_.FullName | Out-File -Append -Encoding utf8 "$env:RUNNER_TEMP\bao-cao\mp4.txt"
+          }
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bao-cao-windows
+          path: ${{ runner.temp }}/bao-cao
+          retention-days: 14

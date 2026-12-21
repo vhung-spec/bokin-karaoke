@@ -101,9 +101,9 @@ mốc Suno dời -50 ms theo chủ. 265 tiếng; 28 ranh giới nằm giữa m�
 | Thời gian, RAM đỉnh | 15 s, 1,57 GB (12 cửa sổ) |
 | Độ trễ chung của mô hình | +50 ms, đo trên 138 mốc giữ nguyên trong các cửa sổ; đã trừ |
 | Mô hình so với 237 đầu tiếng Suno không tạm (cả bài, `tat-ca` trên bản sao) | lệch trung vị +54 ms; sau khi trừ 50 ms: p50 32 ms, p90 76 ms, lớn nhất 145 ms, 96 % trong 100 ms |
-| Đề xuất ở cả bài và ở phạm vi `thieu` | khác nhau -19…+14 ms (sau khi trừ độ trễ): cửa sổ khác nhau không đổi kết quả |
-| Ranh giới dời so với chia theo chữ cái | trung vị 107 ms, p90 363 ms, lớn nhất 562 ms; 15 chỗ ≥ 100 ms, 5 chỗ ≥ 200 ms, mọi chỗ dời sớm hơn hoặc giữ |
-| Kiểm máy sau khi nhận (bản sao) | đạt, 0 lỗi; 82 mục cần nghe (trước: 43, trong đó 28 "mốc tạm") |
+| Đề xuất ở cả bài và ở phạm vi `thieu` | khác nhau -30…+23 ms ở đầu tiếng, cùng một bước (đã sửa ở K6: số cũ -19…+14 so hai bước khác nhau) |
+| Ranh giới dời so với chia theo chữ cái | trung vị 107 ms, p90 363 ms, lớn nhất 562 ms; 15 chỗ ≥ 100 ms, 5 chỗ ≥ 200 ms; cả 28 chỗ dời sớm hơn, không chỗ nào giữ (đã sửa ở K6) |
+| Kiểm máy sau khi nhận (bản sao) | đạt, 0 lỗi; 82 mục kiểm (trước: 43, trong đó 28 "mốc tạm"); chia loại ở mục K6 |
 | Kiểm không dùng mô hình: chỗ giọng lặng nhất trong chữ Suno | hát liền: 25/28 chỗ không có chỗ lặng ≥ 6 dB, không phân xử được |
 
 Mốc Suno không phải mốc chuẩn: số trên chỉ nói mô hình theo sát Suno ở chỗ Suno đáng tin, trên giọng hát thật. Đề xuất
@@ -112,6 +112,53 @@ chưa nhận vào dự án chính: chờ người nghe so "hiện tại" với "
 Sửa trong lần này: thư mục dự án và thư mục mô hình tương đối (tiến trình mô hình chạy ở thư mục khác: trước đây lỗi
 không tìm thấy tệp); tiếng trước ranh giới chỉ đổi đuôi (trước đây đổi cả đầu, chồng lên tiếng trước nữa và bị bỏ cả
 chuỗi); đuôi không đo được của tiếng ngân sang câu sau lấy đầu tiếng sau.
+
+## K6: đối soát bài thật đầu tiên (21/12/2026)
+
+Đối soát trên bản sao (bản chủ đã duyệt không đổi: mã băm 51 tệp nguồn, dự án và bản xuất trước và sau giống nhau).
+Chạy lại đề xuất của bản 1 có ghi vết từng bước (`trace` trong tệp đề xuất, mới ở K6): ra **đúng** 53 đề xuất đã lưu,
+nên vết dưới đây là của chính lần chạy đã nhận.
+
+**28 ranh giới, từng bước** (đầu tiếng sau ranh giới; sớm / bằng / muộn so với bước trước):
+
+| Bước | Sớm | Bằng | Muộn | Trung vị |
+|---|---|---|---|---|
+| Mô hình (thô) − M1 | 25 | 0 | 3 | −57 ms |
+| Mô hình (thô) − mốc Suno thô | 28 | 0 | 0 | −107 ms |
+| Trừ độ trễ chung | 28 | 0 | 0 | đúng −50 ms |
+| Đặt vào câu, giới hạn, đưa ra, nhận, bản cuối | 0 | 28 | 0 | 0 |
+
+Nguyên nhân: cả 28 chữ Suno có dạng "<chữ kéo dài của tiếng trước> <tiếng sau>". Chia theo số chữ cái cho chữ kéo dài
+17–33 % độ dài chữ Suno, nhưng mô hình nghe tiếng sau ở ngay đầu chữ Suno (trung vị 2 % vào trong; đa số −34…+39 ms
+quanh đầu chữ). Ở 22/28 chỗ, chữ Suno trước kết thúc đúng chỗ chữ này bắt đầu (cách 0–13 ms): Suno coi chữ kéo dài
+là một phần ngân của tiếng trước. Giới hạn, độ trễ, nhận đề xuất không làm lệch thêm.
+
+Sửa ở `importers/respelled.py` (bước 4): phần đứng trước ranh giới trong chữ Suno chỉ là chữ kéo dài của tiếng trước
+thì ranh giới là **đầu chữ Suno**, tiếng trước ngân tới đó; vẫn là "mốc tạm", vẫn nghe kiểm. Trên bài thật (chỉ 28 chỗ
+này đổi, mọi tiếng khác giữ nguyên): so với bản đã nhận, đầu tiếng lệch trung vị −14,5 ms, 22/28 trong ±40 ms (cách
+cũ: trung vị +107 ms, 3/28). Sáu chỗ lệch > 60 ms: ở một chỗ vào câu sau nhạc dạo, năng lượng giọng xác nhận bản đã
+nhận (đầu chữ Suno sớm 120 ms); các chỗ khác bắt đầu bằng phụ âm xát hoặc tắc, năng lượng không phân xử được: chờ
+người nghe. Đuôi tiếng trước ở ba chỗ có khoảng hở giữa hai chữ Suno (477, 482, 3 784 ms): giọng vẫn ngân trong khoảng
+hở, nên lấy đầu chữ sau chứ không lấy cuối chữ Suno trước.
+
+**Hai lần 50 ms**: độc lập, không cộng hai lần. (1) Mốc Suno thô muộn so với chỗ giọng bắt đầu sau chỗ nghỉ: 25 chỗ
+vào rõ, trung vị +53 ms (khoảng tứ phân 35…105); sau khi dời −50 ms: +3 ms. (2) Mô hình có độ trễ riêng +50 ms đo
+trên các mốc giữ nguyên. Lần trừ thứ hai đưa mô hình về đồng hồ của M1, không dời M1.
+
+**138 neo, 134 tiếng**: 4 tiếng ở hai cửa sổ liền nhau được đếm hai lần. Từ K6 mỗi tiếng một giá trị (trung vị các
+cửa sổ của nó): `lag` ghi `n` (số tiếng), `rows`, `anchors` (tiếng, cửa sổ, lệch). Trên bài này trung vị vẫn 49,5 ms.
+237 đầu tiếng không tạm (cả bài): mô hình − M1 trung vị +54 ms; 103 tiếng không dùng làm neo: +56 ms, sau khi trừ 50
+ms còn +6 ms, p90 76 ms.
+
+**82 mục kiểm** (bản 5, đúng lần chụp của báo cáo 0.5.2): 28 "máy đề xuất", 25 "chỉ đuôi", 8 "máy và mốc trước lệch",
+8 dòng dài (báo cáo 0.5.2 ghi sai là 6), 4 tiếng dài, 4 "đuôi giữ mốc cũ", 2 "đuôi cắt tại tiếng sau", 2 chưa có chấm
+báo vào, 1 "đuôi là đầu tiếng sau". Gộp theo câu: 72 mục nghe nằm trong 22 câu; cả bài 27 đơn vị việc (nghe 22, xem
+8, kỹ thuật 2; một câu có thể vừa nghe vừa xem).
+
+Lệnh mới `doi-soat <dự án> --ra <thư mục mới> [--ban N] [--de-xuat <tệp>]`: `ghi-chu.csv`, `moc.csv` (mọi tiếng, đầu
+và đuôi; M1 thô, M1, máy thô, máy sau độ trễ, máy đưa ra, lai), `doi-soat.json`, theo mẫu trao đổi của bộ đối soát
+kèm bài đánh giá; tệp đề xuất cũ không có vết thì cột máy thô ghi trống, tóm tắt ghi "không khôi phục được". Thư mục
+ra chứa dữ liệu bài thật: để ngoài git.
 
 ## Việc còn lại (cần bài thật và người nghe)
 

@@ -23,8 +23,9 @@
 - `bokin_karaoke/importers/`: `timing.py` (Suno words, LRC, dự án; `fill_gaps` chia đều tiếng gộp/thiếu, đánh dấu
   "mốc tạm"; `suno_rows` đọc tệp Suno), `respelled.py` (`--loi-suno`: mốc Suno theo lời đã đổi chữ Lời Đồng Âm ghép về
   tiếng của lời duyệt: `canon` các cách viết đọc giống, chữ kéo dài là chữ cuối lặp không dấu, `group` quy hoạch động có
-  "khác chữ"/"thừa"; chữ cái Suno khớp bằng difflib; ranh giới giữa một chữ Suno > 150 ms là "mốc tạm"; `looks_respelled`
-  cảnh báo lời đổi chữ đưa nhầm vào `--loi`), `assets.py` (mã băm, vai, `check_sync`), `bokin_release.py` (bản duyệt
+  "khác chữ"/"thừa"; chữ cái Suno khớp bằng difflib; ranh giới giữa một chữ Suno > 150 ms là "mốc tạm"; phần trước ranh
+  giới chỉ là chữ kéo dài của tiếng trước (`_held_into`) thì ranh giới là đầu chữ Suno, tiếng trước ngân tới đó (K6, bài
+  thật 28/28); `looks_respelled` cảnh báo lời đổi chữ đưa nhầm vào `--loi`), `assets.py` (mã băm, vai, `check_sync`), `bokin_release.py` (bản duyệt
   BOKIN, chỉ đọc: đề xuất vai cả lời và mốc thực; `inside_release`), `create.py` (không tạo dự án trong bản duyệt; máy
   chủ lưu vào `karaoke/`).
 - `bokin_karaoke/media/`: `probe.py` (ffprobe, giải mã), `sync.py` (tương quan chéo trên các cửa sổ 8 s có tiếng),
@@ -43,11 +44,17 @@
   `KNOWN`, cấm `FORBIDDEN` CC BY-NC, chép vào thư mục mô hình với mã băm, `checked_by` bắt buộc), `worker.py` (chạy trong
   `.venv-ai`, tiến trình riêng), `run.py` (`propose`: `duoi` trong tiến trình, mô hình qua worker, giới hạn RAM theo
   `/proc`, tiếng < 40 ms bỏ, lệch > 150 ms ghi lý do, `_keep_order`: không chồng tiếng trong dòng; `_remove_lag`: độ
-  trễ chung của mô hình đo trên mốc giữ nguyên trong cửa sổ, trừ khi ≥ 20 mốc và ≥ 20 ms; `windows.end_only`,
+  trễ chung của mô hình đo trên mốc giữ nguyên trong cửa sổ, mỗi tiếng một giá trị (tiếng ở hai cửa sổ lấy trung vị;
+  `n`, `rows`, `anchors`), trừ khi ≥ 20 tiếng và ≥ 20 ms; `trace`: từng tiếng gửi đi, thô / sau độ trễ / đặt vào câu /
+  đưa ra; `windows.end_only`,
   `_shared_ends`: tiếng trước ranh giới "mốc tạm" (`timing.BOUNDARY_REASON`) chỉ đổi đuôi, đuôi không quá đầu tiếng sau
   kể cả sang câu; ghi `de-xuat/`; nhận đề xuất bỏ nhãn "mốc tạm" của tiếng),
   `bench.py` (`probe_segments`, `freeze_gold` chỉ tiếng đã khóa, chỉ đọc, mã băm; `measure`, `benchmark.csv` chỉ thêm
   dòng). Kết quả và quyết định: `docs/can-tu-dong.md`. `.venv-ai/`, `models/` không vào git.
+- `core/reconcile.py` (K6, lệnh `doi-soat`): `ghi-chu.csv` (mục `kiem` của một bản, loại và việc: nghe/đọc/xem/kỹ
+  thuật, không rõ thì `unknown`), `moc.csv` (mọi tiếng, đầu và đuôi, các bước M1 thô → lai, nhóm merged/entry/held/
+  ordinary/missing, neo), theo mẫu của bộ đối soát kèm bài đánh giá ChatGPT; ra thư mục mới, dữ liệu bài thật ngoài git.
+  `.github/workflows/windows.yml`: máy Windows của GitHub (không phải máy của chủ), bài tổng hợp, thư mục tên tiếng Việt.
 - `store.py` còn ghi `history/import.json.gz` (mốc nhập, M1, không bao giờ dọn) và `history/log.jsonl` (giờ, bản, thao
   tác: phút thao tác). `media/sync.py`: tương quan thấp (≥ 0,15) mà ≥ 4 cửa sổ cùng lệch trong 10 ms thì nhận.
 - `bokin_karaoke/jobs/batch.py` (K5): lô là thư mục (`lo.db` SQLite có `meta.schema`, `lo.log`, `log/viec-N-lan-M.log`,

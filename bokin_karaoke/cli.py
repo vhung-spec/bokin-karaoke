@@ -455,6 +455,18 @@ def cmd_nhan_de_xuat(a) -> int:
     return 0
 
 
+def cmd_doi_soat(a) -> int:
+    from .core.reconcile import write
+    try:
+        out = write(Path(a.folder), Path(a.ra), revision=a.ban, proposal=Path(a.de_xuat) if a.de_xuat else None,
+                    song_id=a.ma_bai, split=a.tap, gold=Path(a.chuan) if a.chuan else None, template=a.mau)
+    except (ValueError, FileExistsError, FileNotFoundError) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    _print(out)
+    return 0
+
+
 def cmd_tham_do(a) -> int:
     from .aligners.bench import BenchError, probe_segments
     from .core.store import ProjectStore
@@ -745,6 +757,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("folder")
     s.add_argument("file")
     s.set_defaults(fn=cmd_nhan_de_xuat)
+    s = sub.add_parser("doi-soat", help="bảng ghi chú và bảng mốc từng bước (M1, máy, lai) của một bản, dạng CSV đối soát")
+    s.add_argument("folder")
+    s.add_argument("--ra", required=True, help="thư mục mới để ghi (ngoài git: có dữ liệu bài thật)")
+    s.add_argument("--ban", type=int, help="bản (revision) cần đối soát; mặc định bản hiện tại")
+    s.add_argument("--de-xuat", help="tệp đề xuất của máy (de-xuat/...json)")
+    s.add_argument("--ma-bai", help="mã bài ẩn danh (mặc định từ mã băm nhạc đệm)")
+    s.add_argument("--tap", default="pilot", choices=["pilot", "holdout"])
+    s.add_argument("--chuan", help="tệp chuẩn đã chốt (chot-chuan): mốc người làm gold")
+    s.add_argument("--mau")
+    s.set_defaults(fn=cmd_doi_soat)
     s = sub.add_parser("tham-do")
     s.add_argument("folder")
     s.add_argument("--lam-lai", action="store_true")

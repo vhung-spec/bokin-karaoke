@@ -302,7 +302,9 @@ FAKE = textwrap.dedent('''
             off = next(int(c) - k for c in cands if np.array_equal(self.full[c - k: c - k + len(seg)], seg))
             a, b = off / 16000 * 1000, (off + len(seg)) / 16000 * 1000
             got = [t for t in self.answer if a <= t["start_ms"] and t["end_ms"] <= b]
-            return _Res([_W(" " + t["text"], (t["start_ms"] - a) / 1000, (t["end_ms"] - a) / 1000) for t in got])
+            d = float(os.environ.get("FAKE_SHIFT_MS") or 0)  # a model early (< 0) or late (> 0) on every time
+            return _Res([_W(" " + t["text"], (t["start_ms"] + d - a) / 1000, (t["end_ms"] + d - a) / 1000)
+                         for t in got])
 
     def load_model(path, device=None, **kw):
         assert os.path.isfile(path), path
@@ -404,6 +406,49 @@ def test_an_unsure_boundary_moves_only_the_end_of_the_syllable_before(song_proje
     assert [r for r in got[a["id"]]["review_reasons"] if r.startswith("máy đề xuất")] == props[a["id"]]["reasons"][:1]
 
 
+@needs_ffmpeg
+def test_a_shifted_model_reopened_and_run_again_moves_nothing_twice(song_project, short_song, fake_models,
+                                                                    monkeypatch):
+    from bokin_karaoke.importers.timing import BOUNDARY_REASON
+    st = ProjectStore(song_project)
+    p = st.load()
+    toks = [t for line in p["lines"] for t in line["tokens"]]
+    for t in toks:
+        t["review_reasons"] = [r for r in t.get("review_reasons", []) if not r.startswith("mốc tạm")]
+    unsure = [line["tokens"][1] for line in p["lines"][:8:2]]
+    monkeypatch.setattr(arun, "LAG_MIN_N", 8)  # a short song: fewer kept marks than a real one
+    for t in unsure:
+        t["review_reasons"].append(f"{BOUNDARY_REASON} nằm giữa một chữ Suno dài 600 ms: nghe kiểm")
+    st.save(p, p["revision"], timing=True)
+    audio, _ = arun.voice_file(st.load(), song_project)
+    monkeypatch.setenv("FAKE_AUDIO", str(audio))
+    monkeypatch.setenv("FAKE_ANSWER", str(short_song / "moc-chuan.json"))
+    runs = {}
+    for ms in (-80, 80):
+        monkeypatch.setenv("FAKE_SHIFT_MS", str(ms))
+        runs[ms] = arun.propose(song_project, "whisper-base", mode="missing", models_root=fake_models,
+                                python=sys.executable)
+        assert runs[ms]["ok"] and runs[ms]["lag"]["applied"], runs[ms].get("lag")
+        assert abs(runs[ms]["lag"]["ms"] - ms) <= 50  # the song's marks are not the answer: only near the shift
+        assert runs[ms]["lag"]["n"] == len({a[0] for a in runs[ms]["lag"]["anchors"]})
+    # early or late, the model lands on the same place on the song's clock: the lag is measured on the same marks
+    assert runs[80]["lag"]["ms"] - runs[-80]["lag"]["ms"] == 160
+    for t in unsure:
+        assert abs(runs[80]["proposals"][t["id"]]["start_ms"] - runs[-80]["proposals"][t["id"]]["start_ms"]) <= 1
+    # the same run again on a reopened project gives the same proposal
+    again = arun.propose(song_project, "whisper-base", mode="missing", models_root=fake_models, python=sys.executable)
+    assert again["proposals"] == runs[80]["proposals"] and again["lag"]["ms"] == runs[80]["lag"]["ms"]
+    p, _ = arun.apply(song_project, Path(again["file"]))
+    got = {t["id"]: t for line in ProjectStore(song_project).load()["lines"] for t in line["tokens"]}
+    for tid, pr in again["proposals"].items():
+        assert (got[tid]["start_ms"], got[tid]["end_ms"]) == (pr["start_ms"], pr["end_ms"])
+    # nothing unsure is left: run again, nothing is sent and nothing moves
+    with pytest.raises(arun.AlignError, match="không có câu nào"):
+        arun.propose(song_project, "whisper-base", mode="missing", models_root=fake_models, python=sys.executable)
+    assert {t["id"]: (t["start_ms"], t["end_ms"]) for line in ProjectStore(song_project).load()["lines"]
+            for t in line["tokens"]} == {k: (t["start_ms"], t["end_ms"]) for k, t in got.items()}
+
+
 def test_a_model_late_on_every_start_is_brought_onto_the_song_clock():
     from bokin_karaoke.importers.timing import TEMP_REASON
     n = 24
@@ -422,7 +467,8 @@ def test_a_model_late_on_every_start_is_brought_onto_the_song_clock():
         return rows
     res = {"W001": late(60)}
     lag = arun._remove_lag(p, [win], res, {toks[-1]["id"]})
-    assert lag == {"ms": 60, "n": n - 2, "applied": True}
+    assert {k: lag[k] for k in ("ms", "n", "rows", "applied")} == {"ms": 60, "n": n - 2, "rows": n - 2, "applied": True}
+    assert [a[0] for a in lag["anchors"]] == [t["id"] for k, t in enumerate(toks[:-1]) if k != 5]
     got = res["W001"]
     assert abs(got[0]["start_s"] - 1.0) < 1e-9 and abs(got[0]["end_s"] - 1.36) < 1e-9  # a measured end stays
     assert abs(got[3]["end_s"] - (got[4]["start_s"] - 0.04)) < 1e-9  # a tied end moves with the start
@@ -436,6 +482,40 @@ def test_a_model_late_on_every_start_is_brought_onto_the_song_clock():
     for t in toks:
         t["review_reasons"] = []
     assert arun._remove_lag(p, [win], {"W001": late(60)}, None)["n"] == 0  # the whole song sent: nothing stays
+
+
+@pytest.mark.parametrize("ms", [-80, 0, 80])
+def test_a_model_early_or_late_is_brought_onto_the_song_clock_both_ways(ms):
+    n = 24
+    p = _project([[(f"t{k}", 1000 + 500 * k, 1450 + 500 * k) for k in range(n)]])
+    for t in p["lines"][0]["tokens"]:
+        t["review_reasons"] = []
+    res = {"W001": [{"id": t["id"], "start_s": (t["start_ms"] + ms) / 1000, "end_s": (t["start_ms"] + ms + 300) / 1000}
+                    for t in p["lines"][0]["tokens"]]}
+    lag = arun._remove_lag(p, [{"key": "W001", "audio_from_ms": 0}], res, set())
+    assert lag["ms"] == ms and lag["applied"] is (ms != 0)
+    assert all(abs(r["start_s"] * 1000 - t["start_ms"]) < 1e-6 for r, t in zip(res["W001"], p["lines"][0]["tokens"]))
+    assert arun._remove_lag(p, [{"key": "W001", "audio_from_ms": 0}], res, set())["applied"] is False  # never twice
+
+
+def test_a_syllable_heard_by_two_windows_is_one_mark_for_the_lag():
+    # 20 kept marks, half 40 ms late and half 80 ms late: the lag is 60. Eight of the 40 ms ones are also heard as
+    # context by the next window; counted twice they would pull the lag to 40.
+    n = 20
+    p = _project([[(f"t{k}", 1000 + 500 * k, 1450 + 500 * k) for k in range(n)]])
+    toks = p["lines"][0]["tokens"]
+    for t in toks:
+        t["review_reasons"] = []
+    late = [40 if k < 10 else 80 for k in range(n)]
+    w1 = {"key": "W001", "audio_from_ms": 0}
+    w2 = {"key": "W002", "audio_from_ms": 2000}
+    res = {"W001": [{"id": t["id"], "start_s": (t["start_ms"] + late[k]) / 1000, "end_s": None}
+                    for k, t in enumerate(toks)],
+           "W002": [{"id": t["id"], "start_s": (t["start_ms"] + late[k] - 2000) / 1000, "end_s": None}
+                    for k, t in enumerate(toks[2:10], 2)]}
+    lag = arun._remove_lag(p, [w1, w2], res, set())
+    assert (lag["ms"], lag["n"], lag["rows"]) == (60, 20, 28)
+    assert sorted({a[0] for a in lag["anchors"] if a[1] == "W002"}) == [t["id"] for t in toks[2:10]]
 
 
 def test_the_end_of_the_syllable_before_is_the_next_start_across_lines():

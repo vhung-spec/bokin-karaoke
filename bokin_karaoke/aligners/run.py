@@ -157,6 +157,7 @@ def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Pat
     order = [t for line in p["lines"] for t in line["tokens"]]
     raw_props: dict[str, dict] = {}
     missing: dict[str, str] = {}
+    trace: dict[str, dict] = {}
     if method == "duoi":
         with wave.open(str(audio), "rb") as w:
             x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
@@ -181,9 +182,15 @@ def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Pat
         info["windows"] = len(wins)
         info["raw"] = res.get("raw")
         if res.get("ok"):
-            info["lag"] = _remove_lag(p, wins, res.get("windows") or {}, ids)
-            raw_props, miss2 = windows.place(wins, res.get("windows") or {})
+            results = res.get("windows") or {}
+            trace = _trace_model(wins, results, "raw")
+            info["lag"] = _remove_lag(p, wins, results, ids)
+            _trace_model(wins, results, "adj", trace)
+            raw_props, miss2 = windows.place(wins, results)
             missing.update(miss2)
+            for tid, pr in raw_props.items():
+                if tid in trace:
+                    trace[tid]["placed"] = [pr["start_ms"], pr.get("end_ms")]
     idx = pm.token_index(p)
     label = (info.get("model") or {}).get("method") or method
     proposals = {}
@@ -223,6 +230,13 @@ def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Pat
     _shared_ends(order, ends, proposals, missing)
     _keep_order(p, proposals, missing)
     info.update(proposals=proposals, missing=missing, proposed=len(proposals))
+    if trace:
+        for tid, tr in trace.items():
+            t = idx.get(tid, (None, {}))[1]
+            pr = proposals.get(tid)
+            tr.update(base=[t.get("start_ms"), t.get("end_ms")], end_only=tid in ends,
+                      offer=[pr["start_ms"], pr["end_ms"]] if pr else None, dropped=missing.get(tid))
+        info["trace"] = trace
     out = folder / "de-xuat"
     out.mkdir(exist_ok=True)
     f = out / f"{method}_r{p['revision']}_{time.strftime('%Y%m%d-%H%M%S')}.json"
@@ -235,6 +249,23 @@ def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Pat
     return info
 
 
+def _trace_model(wins: list[dict], results: dict, stage: str, trace: dict | None = None) -> dict:
+    """What the model said about each token it was sent, on the backing clock (rounded as windows.place rounds), at one
+    stage: 'raw' as the worker gave it, 'adj' after the common lag. Kept in the proposal file so a person can follow each
+    boundary from the imported mark to the offer."""
+    trace = {} if trace is None else trace
+    for w in wins:
+        got = {r.get("id"): r for r in results.get(w["key"], [])}
+        for t in w["tokens"]:
+            if not t["main"]:
+                continue
+            r = got.get(t["id"]) or {}
+            s = None if r.get("start_s") is None else w["audio_from_ms"] + int(round(r["start_s"] * 1000))
+            e = None if r.get("end_s") is None else w["audio_from_ms"] + int(round(r["end_s"] * 1000))
+            trace.setdefault(t["id"], {"window": w["key"]})[stage] = [s, e]
+    return trace
+
+
 def _remove_lag(p: dict, wins: list[dict], results: dict, sent: set[str] | None) -> dict:
     """A model may put every start late by about the same amount (CTC fires a frame or more after a syllable begins),
     and the song's marks may run on a clock of their own (Suno's, moved by the offset the owner chose). Proposals have
@@ -243,15 +274,20 @@ def _remove_lag(p: dict, wins: list[dict], results: dict, sent: set[str] | None)
     off ends that were only "just before the next start". Nothing stays when the whole song is sent: no lag then.
     Changes results in place."""
     idx = pm.token_index(p)
-    diffs = []
+    anchors, by_id = [], {}
     for w in wins:
         for r in results.get(w["key"], []):
             t = idx.get(r.get("id"), (None, None))[1]
             if (t is None or (sent is None or t["id"] in sent) or r.get("start_s") is None or t.get("start_ms") is None
                     or any(x.startswith(TEMP_REASON) for x in t.get("review_reasons", []))):
                 continue
-            diffs.append(w["audio_from_ms"] + r["start_s"] * 1000 - t["start_ms"])
-    out = {"ms": round(float(np.median(diffs))) if diffs else 0, "n": len(diffs), "applied": False}
+            d = w["audio_from_ms"] + r["start_s"] * 1000 - t["start_ms"]
+            anchors.append([t["id"], w["key"], round(d, 1)])
+            by_id.setdefault(t["id"], []).append(d)
+    # A syllable heard as context by two windows is one mark, not two: one value per mark (the middle of its rows).
+    diffs = [float(np.median(v)) for v in by_id.values()]
+    out = {"ms": round(float(np.median(diffs))) if diffs else 0, "n": len(diffs), "rows": len(anchors),
+           "applied": False, "anchors": anchors}
     if len(diffs) < LAG_MIN_N or abs(out["ms"]) < LAG_MIN_MS:
         return out
     lag = out["ms"] / 1000

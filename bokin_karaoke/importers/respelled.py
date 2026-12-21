@@ -13,6 +13,11 @@ that text and often hold the end of one syllable with the start of the next ("a 
 3. A syllable gets the time from its first letter's start to its last letter's end (the lengthening letters included).
    A boundary between two syllables that falls inside one Suno word longer than SHARED_NOTE_MS is marked "mốc tạm" for
    listening, on the syllable that starts there.
+4. When all that comes before that boundary in the Suno word is lengthening letters of the syllable before ("a suống" for
+   "mưa a | xuống"), the boundary is the start of the Suno word: Suno starts such a word where the next syllable is sung
+   (a real song, 28 of 28: a model heard it there, median 2% into the word; the share by letter put it 17-33% in), and
+   the syllable before is held up to it (Suno's word for its other letters ends there, or the voice is still on it).
+   Still "mốc tạm": listened to, and the machine may propose another time.
 
 The approved lyrics are never changed: what is shown is the approved text, the respelled text only carries the times.
 """
@@ -232,6 +237,7 @@ def read(path: Path, sung_lyrics: str, tokens: list[str], duration_ms: int | Non
     times, row_of, lt = letter_times(pieces, rows)
     if lt["same"] < 0.5 * lt["ours"]:
         raise RespellError(f"mốc Suno không theo lời đổi chữ này ({lt['same']}/{lt['ours']} chữ cái khớp): kiểm đúng tệp")
+    ours = [c for p in pieces for c in p.letters]
     first_letter = []
     n = 0
     for p in pieces:
@@ -259,13 +265,24 @@ def read(path: Path, sung_lyrics: str, tokens: list[str], duration_ms: int | Non
             reasons.append("Suno báo căn chữ này không thành công")
         text = tokens[ti] if kind == "match" else " ".join(p.text for p in pieces[a:b])
         words.append(Word(text, start, end, pieces[a].line_start, reasons=reasons))
-    # a boundary inside one long Suno word is only a share by letter count: marked once, on the word that starts there
-    for w, (la, _) in zip(words, span_of):
+    # a boundary inside one long Suno word is only a share by letter count: marked once, on the word that starts there;
+    # after lengthening letters only, it is the word's start (4. above)
+    held = 0
+    for k, (w, (la, _)) in enumerate(zip(words, span_of)):
         r = row_of[la]
         if la == 0 or r is None or row_of[la - 1] != r:
             continue
         a, b = rows[r]["start_ms"], rows[r]["end_ms"]
-        if a is not None and b is not None and b - a > SHARED_NOTE_MS:
+        if a is None or b is None or b - a <= SHARED_NOTE_MS:
+            continue
+        before = words[k - 1] if k else None
+        if (before is not None and span_of[k - 1][1] == la - 1 and (before.start_ms is None or before.start_ms < a)
+                and _held_into(ours, row_of, span_of[k - 1], r)):
+            w.start_ms = before.end_ms = round(a)
+            w.reasons.append(f"{BOUNDARY_REASON} ở đầu một chữ Suno dài {b - a} ms, sau chữ kéo dài của tiếng trước:"
+                             " nghe kiểm")
+            held += 1
+        else:
             w.reasons.append(f"{BOUNDARY_REASON} nằm giữa một chữ Suno dài {b - a} ms (chia theo số chữ cái): nghe kiểm")
             shared += 1
     name = f" ({sung_name})" if sung_name else ""
@@ -280,7 +297,22 @@ def read(path: Path, sung_lyrics: str, tokens: list[str], duration_ms: int | Non
     if shared:
         notes.append(f"{shared} ranh giới giữa hai tiếng nằm giữa một chữ Suno dài hơn {SHARED_NOTE_MS} ms (chia theo số"
                      " chữ cái): mốc tạm, nghe kiểm")
+    if held:
+        notes.append(f"{held} ranh giới sau chữ kéo dài đặt ở đầu chữ Suno chứa nó (tiếng trước ngân tới đó): mốc tạm,"
+                     " nghe kiểm")
     return words, unit, notes
+
+
+def _held_into(ours: list[str], row_of: list[int | None], span: tuple[int, int], r: int) -> bool:
+    """The letters of the syllable before (span: first and last letter) that are in Suno word r are only its
+    lengthening letters, and its own letters end in an earlier word."""
+    pa, pb = span
+    inside = 0
+    while pb - inside >= pa and row_of[pb - inside] == r:
+        inside += 1
+    if not inside or pb - inside < pa or row_of[pb - inside] is None or any(row_of[x] == r for x in range(pa, pb - inside)):
+        return False
+    return inside in _cores(ours[pa:pb + 1])
 
 
 def sha256_text(text: str) -> str:

@@ -165,9 +165,10 @@ def _node_playwright() -> bool:
 def _node_env():
     import os
     env = dict(os.environ)
-    root = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True).stdout.strip() if shutil.which("npm") else ""
+    npm = shutil.which("npm")  # npm.cmd on Windows: run by its full name
+    root = subprocess.run([npm, "root", "-g"], capture_output=True, text=True).stdout.strip() if npm else ""
     if root:
-        env["NODE_PATH"] = root + (":" + env["NODE_PATH"] if env.get("NODE_PATH") else "")
+        env["NODE_PATH"] = root + (os.pathsep + env["NODE_PATH"] if env.get("NODE_PATH") else "")
     return env
 
 

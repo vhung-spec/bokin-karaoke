@@ -6,7 +6,9 @@ trên máy, không cần GPU, không cần mạng, không gọi dịch vụ tr�
 Trạng thái: **K0–K3 xong về kỹ thuật** (xuất một bài bằng lệnh; màn biên tập bằng tai; nhập bản duyệt BOKIN, neo
 theo đoạn, mẫu kênh, xem thử vùng cảnh báo, dựng thử trọn bài). **K4** (đo căn tự động): công cụ đo và đề xuất xong, đã
 đo trên bài thử tổng hợp; chưa đo trên giọng hát thật. **K5** (dựng hàng loạt, đóng gói, bàn giao): xong, thử trên
-bài tổng hợp. **Chờ người nghe**: chưa bài nào được nghe duyệt. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
+bài tổng hợp. **K6** (đối soát bài thật đầu tiên, 0.5.3): nguyên nhân 28 ranh giới dời sớm đã tìm ra và sửa ở bước
+nhập; lệnh `doi-soat`; xem `docs/can-tu-dong.md` mục K6. Một bài thật đã được nghe duyệt; các ranh giới lệch nhiều
+chờ người nghe. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
 
 ## Màn biên tập (dùng hằng ngày)
 
@@ -203,6 +205,10 @@ nhận (Ctrl+Z hoàn tác cả lần nhận). Kết quả đo và quyết địn
    sửa (`history/log.jsonl`).
 5. `so-sanh "Du an/Ten bai" --cach M1,duoi,dragonswing-vi`: cùng đoạn, mỗi cách một video có giọng, tên ghi cách căn,
    để người nghe so.
+6. `doi-soat "Du an/Ten bai" --ra "<thư mục mới, ngoài git>" --de-xuat "Du an/Ten bai/de-xuat/<tệp>.json"`: bảng ghi
+   chú (`ghi-chu.csv`, đúng các mục `kiem` của bản đó) và bảng mốc (`moc.csv`: mỗi tiếng một đầu một đuôi, M1 thô, M1,
+   máy thô, máy sau độ trễ, máy đưa ra, lai; cột chuẩn lấy từ `--chuan <tệp chuẩn>`), theo mẫu của bộ đối soát.
+   `--ban N` đối soát một bản cũ trong lịch sử. Mã bài mặc định lấy từ mã băm nhạc đệm (không dùng tên bài, đường dẫn).
 
 Ngưỡng máy đo (theo kế hoạch): phủ ≥ 98 %; đầu tiếng lệch trung vị ≤ 80 ms, p90 ≤ 180 ms; đuôi p90 ≤ 250 ms; không lỗi
 cấu trúc (đảo thứ tự, nhảy chỗ > 3 s, đổi chữ). Nhóm nốt ngân ≥ 1500 ms báo riêng. Máy đo đạt **không** thay người
@@ -282,7 +288,9 @@ mô hình giả, không tải gì), `tests/test_k5.py` (lô: trạng thái, mộ
 việc lỗi không chặn lô và chỉ việc lỗi chạy lại, tắt cửa sổ chạy lô hoặc cả tiến trình dựng rồi khôi phục, thư mục giờ là
 bài khác; đóng gói: giấy phép, không trọng số, không khóa, không ghi đè), `tests/test_respelled.py` (mốc Suno của lời
 đổi chữ về tiếng thật: cách viết đọc giống, chữ kéo dài, tiếng hát khác chữ, mảnh thừa, Suno thiếu chữ cái; bài tự viết
-đổi chữ bằng máy), `tests/test_separate.py` (giọng = bản có giọng trừ nhạc đệm, đúng từng mẫu; bản đã master, lệch mẫu,
+đổi chữ bằng máy; ranh giới sau chữ kéo dài ở đầu chữ Suno), `tests/test_k6.py` (bảng đối soát `doi-soat`: đúng số
+mục kiểm, mỗi tiếng một đầu một đuôi, neo mỗi tiếng một lần, tệp đề xuất cũ không bịa mốc máy, không ghi đè),
+`tests/test_separate.py` (giọng = bản có giọng trừ nhạc đệm, đúng từng mẫu; bản đã master, lệch mẫu,
 nhạc bị nén, bản mã hóa lại thì từ chối). Gồm bộ mẫu Bến đò trăng (13 bài thử của
 bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:
 
