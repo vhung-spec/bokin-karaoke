@@ -17,6 +17,7 @@ Monetising is a separate decision: shown, never a blocker here. Nothing is uploa
 from __future__ import annotations
 
 import datetime as dt
+import re
 from pathlib import Path
 
 from . import rights as R
@@ -26,15 +27,28 @@ from .validate import check, listening_status
 GATES = {"xem_thu": "Xuất xem thử", "giao": "Đủ điều kiện giao", "phat_hanh": "Được phép phát hành"}
 
 
+PROPOSED = re.compile(r"máy đề xuất \((?:M\d+ )?([a-z0-9][a-z0-9._-]*)[;)]")  # aligners.run's reason on a syllable
+
+
 def models_used(p: dict) -> list[str]:
-    """Aligner models whose proposals are in the project's times now (the proposal log of the project)"""
+    """Aligner models whose proposals are in the project's times now: the proposal log of the project (K7), else, for a
+    project whose proposals were accepted before K7, the method named in the reasons of its machine-made syllables (only
+    names the registry knows). "không rõ" when neither says."""
+    from ..aligners.registry import KNOWN, NO_MODEL
     seen = []
     for rec in p.get("proposals_applied") or []:
         m = rec.get("model")
         if m and m not in seen:
             seen.append(m)
-    if not seen and any(t.get("source") == "ai" for line in p.get("lines", []) for t in line["tokens"]):
-        seen.append("không rõ")  # accepted before K7 recorded the model: the de-xuat/ folder says which
+    ai = [t for line in p.get("lines", []) for t in line["tokens"] if t.get("source") == "ai"]
+    if not seen and ai:
+        for t in ai:
+            for r in t.get("review_reasons", []):
+                m = PROPOSED.search(r)
+                if m and (m.group(1) in KNOWN or m.group(1) in NO_MODEL) and m.group(1) not in seen:
+                    seen.append(m.group(1))
+        if not seen:
+            seen.append("không rõ")
     return seen
 
 

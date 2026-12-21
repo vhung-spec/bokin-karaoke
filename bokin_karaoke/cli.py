@@ -523,7 +523,8 @@ def cmd_hang_nghe(a) -> int:
     tpl = load_template(p.get("template") or "moon-v1", template_dirs(folder))
     q = queue(p, check(p, official=True, template=tpl))
     names = {"waiting": "chờ nghe", "stale": "đã đổi, nghe lại", **VERDICTS}
-    rows = [{"cau": x["line_id"], "tu": x["from_ms"], "den": x["to_ms"], "trang_thai": names.get(x["state"], x["state"]),
+    rows = [{"cau": x["line_id"], "tu": x["from_ms"], "den": x["to_ms"],
+             "trang_thai": names.get(x["state"], x["state"]) + (" (duyệt cả bài)" if x.get("via") == "song" else ""),
              "nguoi": x.get("by"), "can_nghe": [f"{r['where']}: {r['message']}" for r in x["reasons"]][:6],
              "co_ban_cu": x["has_old"]}
             for x in q if a.het or x["reasons"] or x["state"] in ("stale", "early", "late", "unclear")]

@@ -64,12 +64,14 @@
   `kind: auto` thì chấm báo vào tự đặt có mục "chấm báo vào theo phách máy dò: nghe kiểm"). `core/review.py` (duyệt
   theo câu: `line_hash` = tiếng, lời, mốc, chấm báo vào của câu, phách 8 s trước câu khi chấm tự động, mã băm nhạc đệm;
   `listen` ghi `line_hashes`; sửa thì chỉ câu đổi mã mở lại, câu nghe lại "Đúng" sau lời duyệt bài thì đóng; bản duyệt
-  không có `line_hashes` thì cả bài như cũ; `queue`, `summary`). `edit.py`: `review_line` (kết quả gắn `hash`; "Đúng"
+  không có `line_hashes` thì cả bài như cũ; `song_cover`: lời duyệt cả bài còn hiệu lực tính cho câu không có kết quả
+  riêng, kết quả riêng trên câu như hiện tại luôn thắng; `queue`, `summary`). `edit.py`: `review_line` (kết quả gắn `hash`; "Đúng"
   cần mọi tiếng có đầu), `nudge_line` (cả câu, tiếng trước chạm thì cắt đuôi, không dời tiếng khóa; tiếng chưa có
   đuôi giữ không đuôi), `restore_line` (`before_ai` ghi khi nhận đề xuất), `proposals_applied` (mô hình đã góp mốc).
   `core/rights.py` (`quyen.csv` theo mẫu, ở thư mục dự án/cha/ông, chỉ đọc; ngày theo múi giờ của dòng), `core/gates.py`
   (`evaluate`: ba cổng `xem_thu`, `giao`, `phat_hanh`, một hàm cho lệnh `cong`, trang, `xuat --cong`, `lo --cong`;
-  mô hình `commercial_review_pending` của `registry` chặn phát hành tới khi bảng có dòng `model:<tên>`),
+  mô hình `commercial_review_pending` của `registry` chặn phát hành tới khi bảng có dòng `model:<tên>`; `models_used`:
+  `proposals_applied`, dự án nhận đề xuất trước K7 thì đọc tên trong lý do "máy đề xuất (M3 <tên>; ...)" của tiếng),
   `core/timelog.py` (`cong-doan`: thời gian theo công đoạn từ log và activity, cột theo mẫu `cong_doan.csv`). Trang:
   thẻ `#reviewCard` (phím G J D S M R . , C), `#gates`, `#expGate`. Bài thử `tests/test_k7.py`.
 - `bokin_karaoke/jobs/batch.py` (K5): lô là thư mục (`lo.db` SQLite có `meta.schema`, `lo.log`, `log/viec-N-lan-M.log`,

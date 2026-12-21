@@ -208,8 +208,8 @@ def test_editor_page_tap_drag_undo_reload(work, tmp_path):
     assert "Người nghe thử" in out["listenText"] and "đã nghe duyệt" in out["listenText"]
     assert out["anchorDeltas"] == [0] * 8 + [100] * (out["chips"] - 8)  # the rest of the section moved together
     assert "cần nghe lại 1 câu" in out["staleText"] and "các câu khác giữ duyệt" in out["staleText"]
-    assert out["rvLine"] == out["changedLine"] == "L02" and out["rvSummary"].startswith("Còn ")
+    assert out["rvLine"] == out["changedLine"] == "L02" and out["rvSummary"].startswith("Còn 1/")
     assert out["nudgeDeltas"] == {"L01": [0] * 6, "L02": [20] * 6}  # the whole line, nothing else
     assert "đã nghe duyệt" in out["reheardText"] and "nghe lại 1 câu" in out["reheardText"]
-    assert out["rvStates"]["L02"] == "ok" and out["rvAfter"]["left"] == out["rvBefore"]["left"] - 1
+    assert out["rvStates"] == {"L01": "ok", "L02": "ok"} and out["rvAfter"]["left"] == 0  # L01: the song's approval
     assert len(out["gates"]) == 3 and "Xuất xem thử" in out["gates"][0]

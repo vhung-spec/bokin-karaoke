@@ -109,7 +109,8 @@ def test_an_edit_reopens_only_the_lines_it_changed(demo_project):
     ls = listening_status(p)
     assert ls["state"] == "stale" and ls["lines"] == ["L02"] and "các câu khác giữ duyệt" in ls["text"]
     q = {x["line_id"]: x for x in review.queue(p, check(p, official=True))}
-    assert q["L02"]["state"] == "waiting" and q["L01"]["state"] == "waiting"
+    assert q["L02"]["state"] == "stale" and q["L01"]["state"] == "ok" and q["L01"]["via"] == "song"
+    assert review.summary(list(q.values()))["left"] == 1
     # heard again on what it is now: the song is approved again, without hearing the rest
     p = _edit(demo_project, {"op": "review_line", "line_id": "L02", "verdict": "ok", "by": "B", "hash": q["L02"]["hash"]})
     ls = listening_status(p)
@@ -146,11 +147,14 @@ def test_an_approval_from_before_k7_reopens_the_whole_song(demo_project):
     old["listening"] = {k: v for k, v in p["listening"].items() if k != "line_hashes"}  # as 0.5.x wrote it
     p = st.save(old, p["revision"], timing=False, label="bản cũ")
     assert listening_status(p)["state"] == "approved"
+    q = review.queue(p, check(p, official=True))
+    assert all(x["state"] == "ok" and x["via"] == "song" for x in q)  # an old approval that holds speaks for every line
     p = _unlock_all(demo_project)
     t = p["lines"][0]["tokens"][0]
     p = _edit(demo_project, {"op": "set_token", "id": t["id"], "start_ms": t["start_ms"] + 10})
     ls = listening_status(p)
     assert ls["state"] == "stale" and ls["scope"] == "song"
+    assert all(x["state"] == "waiting" for x in review.queue(p, check(p, official=True)))
 
 
 def test_the_four_choices_and_what_they_open(demo_project):
@@ -287,7 +291,8 @@ def test_a_model_under_review_holds_the_release_until_the_ledger_says(demo_proje
     _unlock_all(demo_project)
     t = p["lines"][1]["tokens"][0]
     p = _edit(demo_project, {"op": "apply_proposal", "model": "dragonswing-vi", "proposals": {t["id"]: {
-        "base_start": t["start_ms"], "base_end": t["end_ms"], "start_ms": t["start_ms"] - 20, "end_ms": t["end_ms"]}}})
+        "base_start": t["start_ms"], "base_end": t["end_ms"], "start_ms": t["start_ms"] - 20, "end_ms": t["end_ms"],
+        "reasons": ["máy đề xuất (M3 dragonswing-vi; đã trừ độ trễ chung +50 ms đo trên 30 mốc giữ nguyên): nghe kiểm"]}}})
     bl = G.evaluate(demo_project, p, now=NOW)["gates"]["phat_hanh"]["blockers"]
     assert any("dragonswing-vi" in b and "commercial_review_pending" in b for b in bl)
     _ledger(demo_project, [_rights(song), _rights(song, asset_role="backing", proof_ref="HD-02"),
@@ -295,6 +300,13 @@ def test_a_model_under_review_holds_the_release_until_the_ledger_says(demo_proje
     assert not any("dragonswing" in b for b in G.evaluate(demo_project, p, now=NOW)["gates"]["phat_hanh"]["blockers"])
     p = _edit(demo_project, {"op": "apply_proposal", "model": "duoi", "proposals": {}})  # nothing applied: no record
     assert [r["model"] for r in p["proposals_applied"]] == ["dragonswing-vi"]
+    # accepted before K7 kept a log: the reason on the syllable names the method; nothing known there: "không rõ"
+    old = dict(p, proposals_applied=[])
+    assert G.models_used(old) == ["dragonswing-vi"]
+    for line in old["lines"]:
+        for k in line["tokens"]:
+            k["review_reasons"] = [r.replace("dragonswing-vi", "mo-hinh-la") for r in k.get("review_reasons", [])]
+    assert G.models_used(old) == ["không rõ"]
 
 
 def test_command_line_page_and_batch_give_the_same_decision(demo_project, tmp_path):

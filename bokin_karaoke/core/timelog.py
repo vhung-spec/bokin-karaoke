@@ -130,12 +130,12 @@ def _batch_compute(folder: Path, covered: float) -> float:
 
 
 def method_of(p: dict) -> str:
-    models = []
-    for r in p.get("proposals_applied") or []:
-        if r.get("model") and r["model"] not in models:
-            models.append(r["model"])
+    from .gates import models_used
+    models = models_used(p)
     if not models:
-        return "M1+ai?" if any(t.get("source") == "ai" for x in p.get("lines", []) for t in x["tokens"]) else "M1"
+        return "M1"
+    if models == ["không rõ"]:
+        return "M1+ai?"
     if models == ["duoi"]:
         return "M1+duoi"
     return "lai:" + "+".join(models)

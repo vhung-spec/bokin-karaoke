@@ -244,7 +244,7 @@ function drawReview() {
   if (!rvItem()) S.rv.line = sm.first_left || (rvItems()[0] && rvItems()[0].line_id) || null;
   const x = rvItem(); $("rvBox").hidden = !x; if (!x) return;
   $("rvId").textContent = x.line_id + " · " + x.text;
-  $("rvState").textContent = RV_STATE[x.state] || x.state;
+  $("rvState").textContent = (RV_STATE[x.state] || x.state) + (x.via === "song" ? (x.state === "ok" ? " (duyệt cả bài)" : " (sau lời duyệt cả bài)") : "");
   $("rvState").className = "pill " + (x.state === "ok" ? "ok" : (["early", "late", "unclear"].includes(x.state) ? "bad" : "busy"));
   $("rvTime").textContent = x.from_ms === null ? "chưa có mốc" : fmt(x.from_ms) + " – " + fmt(x.to_ms) + (x.by ? " · " + x.by : "");
   const ul = $("rvReasons"); ul.replaceChildren();

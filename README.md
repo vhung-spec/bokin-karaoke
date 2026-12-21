@@ -273,8 +273,9 @@ Mọi việc trên màn biên tập đều có lệnh tương ứng; trang, lệ
   Kết quả: `dung`, `som` (chữ chạy sớm), `muon`, `chua-ro`. `--nhich 50` (hoặc `-50`) dời cả câu, `--giu-ban-cu` về
   mốc trước đề xuất của máy; ghi cả hai cùng kết quả thì là một lần sửa (Ctrl+Z hoàn tác một lần). Mỗi kết quả gắn với
   mốc lúc nghe: câu đổi sau đó thì phải nghe lại. Lời duyệt cả bài ghi mã của từng câu; sửa mốc, lời hay chấm báo
-  vào của câu nào thì chỉ câu đó mở lại, nghe xong hết các câu mở lại thì bài lại "đã nghe duyệt". Bản duyệt cũ (trước
-  K7) không có mã từng câu: sửa thì nghe lại cả bài như trước.
+  vào của câu nào thì chỉ câu đó mở lại, nghe xong hết các câu mở lại thì bài lại "đã nghe duyệt". Câu chưa có kết
+  quả riêng mà lời duyệt cả bài còn hiệu lực thì tính là đã nghe. Bản duyệt cũ (trước K7) không có mã từng câu: còn
+  hiệu lực thì tính cho mọi câu; sửa thì nghe lại cả bài như trước.
 - **Ba cổng** (thẻ Trạng thái, hộp Xuất, lệnh `cong`):
 
   ```bash

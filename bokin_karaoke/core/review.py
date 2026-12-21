@@ -11,7 +11,9 @@ Verdicts a listener gives a line (the four choices of the review):
   early    Chữ chạy sớm: the words light before the voice (nudge them later)
   late     Chữ chạy muộn: the words light after the voice (nudge them earlier)
   unclear  Chưa rõ: needs another ear or a closer look
-Only "ok" approves; the other three are open items until the line is changed and heard again.
+Only "ok" approves; the other three are open items until the line is changed and heard again. A line with no verdict of
+its own is heard when the whole-song approval still holds for it (`song_cover`); a line's own verdict on the line as it
+is now always wins over the song's.
 """
 
 from __future__ import annotations
@@ -52,6 +54,21 @@ def line_state(p: dict, line: dict, h: str | None = None) -> dict:
     if rec.get("hash") != (h or line_hash(p, line)):
         return {"state": "stale", **out}
     return {"state": rec.get("verdict"), **out}
+
+
+def song_cover(p: dict) -> tuple[dict, dict | None] | None:
+    """The whole-song approval that still speaks for its lines: (record, the line fingerprints it was given for), or
+    (record, None) for an approval from before K7 that still holds (same timing, same backing: every line). None when
+    there is no approval, it was "chưa đạt", or the backing changed since."""
+    rec = p.get("listening")
+    if not rec or not rec.get("ok") or rec.get("backing_sha256") != _backing(p):
+        return None
+    then = rec.get("line_hashes")
+    if isinstance(then, dict):
+        return rec, then
+    if rec.get("timing_revision") == p.get("timing_revision"):
+        return rec, None
+    return None
 
 
 def changed_lines(p: dict, rec: dict) -> list[str] | None:
@@ -102,9 +119,17 @@ def queue(p: dict, issues: list) -> list[dict]:
         reasons.setdefault(of[d["where"]], []).append({"level": d["level"], "where": d["where"], "message": d["message"],
                                                        "start_ms": d.get("start_ms")})
     out = []
+    cover = song_cover(p)
     for line in p.get("lines", []):
         h = line_hash(p, line)
         st = line_state(p, line, h)
+        if cover and st["state"] in ("waiting", "stale"):  # no verdict of its own on the line as it is now
+            rec, then = cover
+            song = {"verdict": "ok", "by": rec.get("by"), "at": rec.get("at"), "note": "", "via": "song"}
+            if then is None or then.get(line["id"]) == h:
+                st = {"state": "ok", **song}  # heard in the whole-song approval, unchanged since
+            elif then is not None:
+                st = {"state": "stale", **song}  # changed after the whole-song approval: hear it again
         ts = [t for t in line["tokens"] if t.get("start_ms") is not None and t.get("end_ms") is not None]
         out.append({"line_id": line["id"], "text": " ".join(t["text"] for t in line["tokens"]),
                     "from_ms": ts[0]["start_ms"] if ts else None, "to_ms": ts[-1]["end_ms"] if ts else None,
