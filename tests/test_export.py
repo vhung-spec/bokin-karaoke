@@ -164,6 +164,27 @@ def test_t11_preview_frame_matches_the_final_at_the_same_time(short_project):
         assert np.abs(a[lyrics] - b[lyrics]).mean() < 4.0, t
 
 
+def test_relative_folders_from_another_working_folder(short_project):
+    """FFmpeg runs inside the work folder: a project and an output root named relative to where the command was typed
+    must still be found (the first real song was made this way)."""
+    folder, _ = short_project
+    env = dict(os.environ, PYTHONPATH=str(ROOT))
+
+    def cli(*args):
+        r = subprocess.run([sys.executable, "-m", "bokin_karaoke", *args], cwd=folder.parent, env=env,
+                           capture_output=True, text=True, encoding="utf-8")
+        assert r.returncode == 0, r.stderr[-2000:]
+        return json.loads(r.stdout)
+
+    spots = cli("xem-thu", folder.name, "--canh-bao", "1", "--co-giong")
+    assert all(Path(s["file"]).is_absolute() and Path(s["file"]).is_file() for s in spots)
+    clip = cli("xem-thu", folder.name, "--tu", "40", "--den", "43")
+    assert Path(clip["file"]).is_file()
+    out = cli("xuat", folder.name, "--nhap", "--ra", "ra-tuong-doi")
+    assert Path(out["folder"]).is_absolute() and (folder.parent / "ra-tuong-doi").is_dir()
+    assert (Path(out["folder"]) / "karaoke.mp4").is_file()
+
+
 def test_t12_vietnamese_paths_no_overwrite_and_a_killed_export(demo_project, tmp_path):
     src = STARTER / "media" / "dem.wav"
     before = sha(src)

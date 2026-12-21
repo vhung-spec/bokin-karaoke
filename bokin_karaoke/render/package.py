@@ -121,11 +121,11 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
            template_name: str | None = None, official: bool = True, fonts_dir: Path | None = None, crf: int = 18,
            preset: str = "veryfast", on_progress=None, should_stop=None, log=print) -> dict:
     t_all = time.time()
-    project_dir = Path(project_dir)
+    project_dir = Path(project_dir).resolve()  # FFmpeg runs inside the work folder: relative paths would miss
     p = model.load(project_dir / "project.json")
     job_id = job_id or time.strftime("%Y%m%d-%H%M%S")
     template = load_template(template_name or p.get("template") or "moon-v1", template_dirs(project_dir))
-    out_root = Path(out_root or project_dir / "xuat")
+    out_root = Path(out_root or project_dir / "xuat").resolve()
     final = out_root / folder_name(p, job_id)
     if final.exists():
         raise ExportError(f"đã có {final}: không ghi đè đầu ra")
@@ -321,7 +321,7 @@ def preview(project_dir: Path, start_ms: int, end_ms: int, *, job_id: str | None
     """A 10-20 s clip with the same ASS compiler, fonts and filters as the final file (lines not timed yet are left out),
     labelled with the revision it shows. audio "mix" (or "vocal_guide"): the same picture with the voice, for a listener.
     project/tag: another state of the same project (an aligner's result for a comparison clip), named and labelled."""
-    project_dir = Path(project_dir)
+    project_dir = Path(project_dir).resolve()
     p = project if project is not None else model.load(project_dir / "project.json")
     template = load_template(template_name or p.get("template") or "moon-v1", template_dirs(project_dir))
     start_ms = max(0, int(start_ms))
@@ -329,7 +329,7 @@ def preview(project_dir: Path, start_ms: int, end_ms: int, *, job_id: str | None
     if end_ms - start_ms < 1000:
         raise ExportError("đoạn xem thử quá ngắn")
     job_id = job_id or time.strftime("%Y%m%d-%H%M%S")
-    out_dir = Path(out_dir or project_dir / "xem-thu")
+    out_dir = Path(out_dir or project_dir / "xem-thu").resolve()
     work = out_dir / f".tmp-{job_id}"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)

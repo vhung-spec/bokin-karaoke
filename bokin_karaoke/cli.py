@@ -168,7 +168,7 @@ def cmd_kiem(a) -> int:
 def cmd_xem_thu(a) -> int:
     from .core import model
     from .core.layout import load_template, template_dirs
-    from .render.package import preview, warning_spots
+    from .render.package import ExportError, preview, warning_spots
     folder = Path(a.folder)
     audio = "mix" if a.co_giong else "backing"
     if a.canh_bao:
