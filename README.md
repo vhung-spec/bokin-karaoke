@@ -184,6 +184,11 @@ nhận (Ctrl+Z hoàn tác cả lần nhận). Kết quả đo và quyết địn
   ```
 
   `mo-hinh` liệt kê mô hình đã đăng ký và kiểm mã băm. Chạy: `can-tu-dong ... --cach dragonswing-vi --pham-vi thieu`.
+  `thieu` gửi tiếng thiếu mốc và tiếng "mốc tạm"; ranh giới "mốc tạm" với tiếng trước (của `--loi-suno`) gửi cả tiếng
+  trước, nhưng tiếng trước chỉ được đổi đuôi (đầu giữ nguyên), và đuôi đó không quá đầu tiếng sau, kể cả khi sang câu
+  mới. Mô hình đặt đầu tiếng trễ đều (CTC: ~50 ms trên giọng hát thật): app đo độ trễ trên các mốc giữ nguyên trong cùng
+  cửa sổ (≥ 20 mốc, ≥ 20 ms) rồi trừ đi, để đề xuất cùng đồng hồ với phần còn lại của bài; gửi cả bài (`tat-ca`) thì
+  không trừ. Nhận đề xuất thì nhãn "mốc tạm" của tiếng đó bỏ đi, thay bằng một mục "máy đề xuất ...: nghe kiểm".
 
 ### Đo căn trên bài của mình
 

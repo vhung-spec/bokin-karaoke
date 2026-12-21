@@ -479,7 +479,9 @@ def op_apply_proposal(p: dict, op: dict):
             continue
         t["start_ms"], t["end_ms"], t["source"] = a, b, "ai"
         t["confidence"] = prop.get("confidence")
-        t["review_reasons"] = t.get("review_reasons", []) + list(prop.get("reasons", []))
+        # the tentative times are gone, and their reason with them ("mốc tạm" is importers.timing.TEMP_REASON)
+        kept = [r for r in t.get("review_reasons", []) if not r.startswith("mốc tạm")]
+        t["review_reasons"] = kept + list(prop.get("reasons", []))
         applied += 1
     return [f"nhận {applied} đề xuất, bỏ {len(skipped)}"] + skipped[:20]
 

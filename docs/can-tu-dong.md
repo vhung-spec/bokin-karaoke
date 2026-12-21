@@ -89,6 +89,30 @@ Thư viện của môi trường mô hình (`.venv-ai`, không đóng gói cùng
 (MIT), transformers (Apache-2.0), safetensors (Apache-2.0). Không dùng `torchaudio.functional.forced_align`: căn CTC
 viết riêng bằng numpy (`aligners/ctc.py`).
 
+## Bài thật đầu tiên: 28 ranh giới "mốc tạm" (21/12/2026)
+
+Bài bolero của chủ, 4:51, Suno hát theo lời đã đổi chữ (`--loi-suno`), giọng tách đúng từng mẫu (`giong-tach.flac`),
+mốc Suno dời -50 ms theo chủ. 265 tiếng; 28 ranh giới nằm giữa một chữ Suno dài 183–1 587 ms (chia theo số chữ cái).
+`can-tu-dong --cach dragonswing-vi --pham-vi thieu` trên giọng tách (máy phiên làm việc, 4 CPU):
+
+| Đo | Kết quả |
+|---|---|
+| Gửi / có đề xuất | 53 tiếng (28 tiếng sau ranh giới + 25 tiếng trước, chỉ đuôi) / 53 |
+| Thời gian, RAM đỉnh | 15 s, 1,57 GB (12 cửa sổ) |
+| Độ trễ chung của mô hình | +50 ms, đo trên 138 mốc giữ nguyên trong các cửa sổ; đã trừ |
+| Mô hình so với 237 đầu tiếng Suno không tạm (cả bài, `tat-ca` trên bản sao) | lệch trung vị +54 ms; sau khi trừ 50 ms: p50 32 ms, p90 76 ms, lớn nhất 145 ms, 96 % trong 100 ms |
+| Đề xuất ở cả bài và ở phạm vi `thieu` | khác nhau -19…+14 ms (sau khi trừ độ trễ): cửa sổ khác nhau không đổi kết quả |
+| Ranh giới dời so với chia theo chữ cái | trung vị 107 ms, p90 363 ms, lớn nhất 562 ms; 15 chỗ ≥ 100 ms, 5 chỗ ≥ 200 ms, mọi chỗ dời sớm hơn hoặc giữ |
+| Kiểm máy sau khi nhận (bản sao) | đạt, 0 lỗi; 82 mục cần nghe (trước: 43, trong đó 28 "mốc tạm") |
+| Kiểm không dùng mô hình: chỗ giọng lặng nhất trong chữ Suno | hát liền: 25/28 chỗ không có chỗ lặng ≥ 6 dB, không phân xử được |
+
+Mốc Suno không phải mốc chuẩn: số trên chỉ nói mô hình theo sát Suno ở chỗ Suno đáng tin, trên giọng hát thật. Đề xuất
+chưa nhận vào dự án chính: chờ người nghe so "hiện tại" với "đề xuất" từng câu.
+
+Sửa trong lần này: thư mục dự án và thư mục mô hình tương đối (tiến trình mô hình chạy ở thư mục khác: trước đây lỗi
+không tìm thấy tệp); tiếng trước ranh giới chỉ đổi đuôi (trước đây đổi cả đầu, chồng lên tiếng trước nữa và bị bỏ cả
+chuỗi); đuôi không đo được của tiếng ngân sang câu sau lấy đầu tiếng sau.
+
 ## Việc còn lại (cần bài thật và người nghe)
 
 1. Trên bài thật đầu tiên của chủ (khi có nhạc đệm không giọng): `tham-do`, người nghe đặt và khóa mốc

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.text import nfc
-from .timing import TEMP_REASON, Word, suno_rows
+from .timing import BOUNDARY_REASON, TEMP_REASON, Word, suno_rows
 
 TONES = {"\u0300", "\u0301", "\u0303", "\u0309", "\u0323"}
 VOWELS = set("aăâeêioôơuưy")
@@ -266,8 +266,7 @@ def read(path: Path, sung_lyrics: str, tokens: list[str], duration_ms: int | Non
             continue
         a, b = rows[r]["start_ms"], rows[r]["end_ms"]
         if a is not None and b is not None and b - a > SHARED_NOTE_MS:
-            w.reasons.append(f"{TEMP_REASON}: ranh giới với tiếng trước nằm giữa một chữ Suno dài {b - a} ms (chia theo số"
-                             " chữ cái): nghe kiểm")
+            w.reasons.append(f"{BOUNDARY_REASON} nằm giữa một chữ Suno dài {b - a} ms (chia theo số chữ cái): nghe kiểm")
             shared += 1
     name = f" ({sung_name})" if sung_name else ""
     notes.append(f"lời Suno đã đổi chữ{name}: {len(pieces)} mảnh ghép về {counted['match'] + counted['subst']} tiếng")

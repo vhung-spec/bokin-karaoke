@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core import model as pm
+from ..importers.timing import TEMP_REASON
 from ..core.store import ProjectStore
 from ..core.validate import check
 from ..media.probe import decode, sha256_cached
@@ -32,6 +33,8 @@ from .worker import RATE
 
 DISAGREE_MS = 150
 MIN_MS = 40  # shorter is not a sung syllable (and would round to nothing in ASS centiseconds)
+LAG_MIN_N = 20  # starts the song already trusts needed to measure how late the model puts starts
+LAG_MIN_MS = 20  # one model frame: a smaller lag is not measured
 LIMIT_MB = 5000  # the karaoke processes together stay under 5 GB on a 7.8 GB WSL machine (plan)
 REPO = Path(__file__).resolve().parents[2]
 
@@ -141,9 +144,11 @@ def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Pat
             base: dict | None = None) -> dict:
     """Make (not apply) proposals for the project's unlocked tokens; written to <folder>/de-xuat/. base: another
     state of the same project to start from (the benchmark starts every method from the imported marks)."""
-    folder = Path(folder)
+    folder = Path(folder).resolve()  # the worker runs in another folder
     p = base if base is not None else ProjectStore(folder).load()
-    ids = windows.wanted(p, mode, _issue_ids(p) if mode == "warned" else None)
+    issues = _issue_ids(p) if mode == "warned" else None
+    ids = windows.wanted(p, mode, issues)
+    ends = windows.end_only(p, mode, issues)
     t0 = time.monotonic()
     info: dict = {"method": method, "mode": mode, "revision": p["revision"], "timing_revision": p.get("timing_revision"),
                   "asked": len(ids or ()), "base": "given" if base is not None else "current"}
@@ -176,6 +181,7 @@ def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Pat
         info["windows"] = len(wins)
         info["raw"] = res.get("raw")
         if res.get("ok"):
+            info["lag"] = _remove_lag(p, wins, res.get("windows") or {}, ids)
             raw_props, miss2 = windows.place(wins, res.get("windows") or {})
             missing.update(miss2)
     idx = pm.token_index(p)
@@ -186,7 +192,17 @@ def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Pat
             continue
         t = idx[tid][1]
         s, e = pr["start_ms"], pr.get("end_ms")
-        reasons = (list(pr.get("reasons", [])) or [f"máy đề xuất ({label} {method}): nghe kiểm"]) + list(pr.get("notes", []))
+        how = []  # said inside the one reason: each reason is one item to listen to
+        if (info.get("lag") or {}).get("applied"):
+            how.append(f"đã trừ độ trễ chung {info['lag']['ms']:+d} ms đo trên {info['lag']['n']} mốc giữ nguyên")
+        guessed = False
+        if tid in ends and t.get("start_ms") is not None:
+            s = t["start_ms"]
+            how.append("chỉ đuôi, đầu giữ mốc cũ")
+            if e is None:  # no quiet after it: the boundary is where the next syllable starts (set below)
+                e, guessed = s + MIN_MS, True
+        reasons = (list(pr.get("reasons", [])) or [f"máy đề xuất ({'; '.join([f'{label} {method}', *how])}): nghe kiểm"]
+                   ) + list(pr.get("notes", []))
         if e is None:
             if t.get("end_ms") is not None and t["end_ms"] > s + 40:
                 e = t["end_ms"]
@@ -202,6 +218,9 @@ def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Pat
         proposals[tid] = {"start_ms": int(s), "end_ms": int(e), "base_start": t.get("start_ms"),
                           "base_end": t.get("end_ms"), "text": t["text"], "confidence": pr.get("confidence"),
                           "reasons": reasons}
+        if guessed:
+            proposals[tid]["guessed_end"] = True
+    _shared_ends(order, ends, proposals, missing)
     _keep_order(p, proposals, missing)
     info.update(proposals=proposals, missing=missing, proposed=len(proposals))
     out = folder / "de-xuat"
@@ -214,6 +233,62 @@ def propose(folder: Path, method: str, *, mode: str = "warned", models_root: Pat
     f.write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     info["file"] = str(f)
     return info
+
+
+def _remove_lag(p: dict, wins: list[dict], results: dict, sent: set[str] | None) -> dict:
+    """A model may put every start late by about the same amount (CTC fires a frame or more after a syllable begins),
+    and the song's marks may run on a clock of their own (Suno's, moved by the offset the owner chose). Proposals have
+    to fit the marks that stay: the lag is measured on the tokens in the windows that are not sent (they keep their
+    times), timed and not marked 'mốc tạm'. When enough of them agree, it is taken off every start the model gave, and
+    off ends that were only "just before the next start". Nothing stays when the whole song is sent: no lag then.
+    Changes results in place."""
+    idx = pm.token_index(p)
+    diffs = []
+    for w in wins:
+        for r in results.get(w["key"], []):
+            t = idx.get(r.get("id"), (None, None))[1]
+            if (t is None or (sent is None or t["id"] in sent) or r.get("start_s") is None or t.get("start_ms") is None
+                    or any(x.startswith(TEMP_REASON) for x in t.get("review_reasons", []))):
+                continue
+            diffs.append(w["audio_from_ms"] + r["start_s"] * 1000 - t["start_ms"])
+    out = {"ms": round(float(np.median(diffs))) if diffs else 0, "n": len(diffs), "applied": False}
+    if len(diffs) < LAG_MIN_N or abs(out["ms"]) < LAG_MIN_MS:
+        return out
+    lag = out["ms"] / 1000
+    for w in wins:
+        rows = results.get(w["key"], [])
+        starts = [r.get("start_s") for r in rows]
+        for i, r in enumerate(rows):
+            if r.get("start_s") is None:
+                continue
+            nxt = next((s for s in starts[i + 1:] if s is not None), None)
+            if r.get("end_s") is not None and nxt is not None and abs(r["end_s"] - (nxt - 0.04)) < 0.0015:
+                r["end_s"] -= lag  # it was the next start, not a measured end
+            r["start_s"] -= lag
+    out["applied"] = True
+    return out
+
+
+def _shared_ends(order: list[dict], ends: set[str], proposals: dict, missing: dict) -> None:
+    """A syllable sent only for its end shares that end with the start of the next one (the unsure boundary), across
+    a line break too: the end is not after the next start, and with no end measured it is that start."""
+    for k, t in enumerate(order[:-1]):
+        pr, nxt = proposals.get(t["id"]), proposals.get(order[k + 1]["id"])
+        if t["id"] not in ends or pr is None:
+            continue
+        guessed = pr.pop("guessed_end", False)
+        if nxt is None:
+            if guessed:
+                missing[t["id"]] = "máy không đo được đuôi, tiếng sau không có đề xuất: giữ mốc cũ"
+                del proposals[t["id"]]
+            continue
+        if guessed or pr["end_ms"] > nxt["start_ms"]:
+            if nxt["start_ms"] - pr["start_ms"] < MIN_MS:
+                missing[t["id"]] = f"tiếng sau bắt đầu {nxt['start_ms'] - pr['start_ms']} ms sau đầu tiếng này: bỏ"
+                del proposals[t["id"]]
+                continue
+            pr["end_ms"] = nxt["start_ms"]
+            pr["reasons"].append("đuôi là đầu tiếng sau (máy không đo được đuôi)" if guessed else "đuôi cắt tại tiếng sau")
 
 
 def _keep_order(p: dict, proposals: dict, missing: dict) -> None:

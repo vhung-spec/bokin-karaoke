@@ -42,7 +42,10 @@
   `torchaudio.functional.forced_align`), `refine.py` (đuôi theo năng lượng giọng), `registry.py` (mô hình đã kiểm giấy phép:
   `KNOWN`, cấm `FORBIDDEN` CC BY-NC, chép vào thư mục mô hình với mã băm, `checked_by` bắt buộc), `worker.py` (chạy trong
   `.venv-ai`, tiến trình riêng), `run.py` (`propose`: `duoi` trong tiến trình, mô hình qua worker, giới hạn RAM theo
-  `/proc`, tiếng < 40 ms bỏ, lệch > 150 ms ghi lý do, `_keep_order`: không chồng tiếng trong dòng; ghi `de-xuat/`),
+  `/proc`, tiếng < 40 ms bỏ, lệch > 150 ms ghi lý do, `_keep_order`: không chồng tiếng trong dòng; `_remove_lag`: độ
+  trễ chung của mô hình đo trên mốc giữ nguyên trong cửa sổ, trừ khi ≥ 20 mốc và ≥ 20 ms; `windows.end_only`,
+  `_shared_ends`: tiếng trước ranh giới "mốc tạm" (`timing.BOUNDARY_REASON`) chỉ đổi đuôi, đuôi không quá đầu tiếng sau
+  kể cả sang câu; ghi `de-xuat/`; nhận đề xuất bỏ nhãn "mốc tạm" của tiếng),
   `bench.py` (`probe_segments`, `freeze_gold` chỉ tiếng đã khóa, chỉ đọc, mã băm; `measure`, `benchmark.csv` chỉ thêm
   dòng). Kết quả và quyết định: `docs/can-tu-dong.md`. `.venv-ai/`, `models/` không vào git.
 - `store.py` còn ghi `history/import.json.gz` (mốc nhập, M1, không bao giờ dọn) và `history/log.jsonl` (giờ, bản, thao

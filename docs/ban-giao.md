@@ -24,7 +24,7 @@ Ra `bokin-karaoke-<phiên bản>-<giờ>.zip`, trong đó có:
 ## 2. Cài trên máy mới
 
 1. Cài Python 3.11 hoặc 3.12 và FFmpeg có libass (đặt ở PATH, hoặc chỉ bằng `BOKIN_FFMPEG`, `BOKIN_FFPROBE`).
-2. Giải nén gói vào một thư mục **riêng cho phiên bản này**, ví dụ `D:\BOKIN\karaoke-0.5.1\`. Không giải nén vào thư
+2. Giải nén gói vào một thư mục **riêng cho phiên bản này**, ví dụ `D:\BOKIN\karaoke-0.5.2\`. Không giải nén vào thư
    mục của dự án phối nhạc, không dùng môi trường Python của nó.
 3. Trong thư mục đó:
 

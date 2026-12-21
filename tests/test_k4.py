@@ -95,6 +95,25 @@ def test_windows_stay_in_known_bounds_and_add_the_start_once():
     assert windows.wanted(p, "missing") == {"L02T01", "L02T02"}
 
 
+def test_an_unsure_boundary_sends_the_syllable_before_it_too():
+    from bokin_karaoke.importers.timing import BOUNDARY_REASON, TEMP_REASON
+    p = _project([[("một", 1000, 1400), ("hai", 1400, 2000)], [("ba", 2600, 3000), ("bốn", 3000, 3500)]])
+    toks = {t["id"]: t for line in p["lines"] for t in line["tokens"]}
+    for t in toks.values():
+        t["review_reasons"] = []
+    toks["L01T02"]["review_reasons"] = [f"{BOUNDARY_REASON} nằm giữa một chữ Suno dài 700 ms: nghe kiểm"]
+    toks["L02T01"]["review_reasons"] = [f"{BOUNDARY_REASON} nằm giữa một chữ Suno dài 900 ms: nghe kiểm"]
+    toks["L02T02"]["review_reasons"] = [f"{TEMP_REASON}: chia đều"]  # unsure itself, not at its start
+    # the end of the token before is the same boundary, across a line break too; a plain "mốc tạm" brings only itself
+    assert windows.wanted(p, "missing") == {"L01T01", "L01T02", "L02T01", "L02T02"}
+    toks["L02T02"]["review_reasons"] = []
+    assert windows.wanted(p, "missing") == {"L01T01", "L01T02", "L02T01"}
+    assert windows.end_only(p, "missing") == {"L01T01"}  # L01T02 is unsure at its own start: both ends move
+    toks["L01T01"]["locked"] = True  # a locked syllable is never sent
+    assert windows.wanted(p, "missing") == {"L01T02", "L02T01"}
+    assert windows.end_only(p, "missing") == set() and windows.end_only(p, "all") == set()
+
+
 def test_a_line_with_no_known_place_is_not_guessed():
     p = _project([[("một", None, None)], [("hai", None, None)]], duration=120000)
     wins, missing = windows.plan(p)
@@ -329,7 +348,10 @@ def test_whisper_path_in_its_own_process(song_project, short_song, fake_models, 
     assert role == "vocal_guide"
     monkeypatch.setenv("FAKE_AUDIO", str(audio))
     monkeypatch.setenv("FAKE_ANSWER", str(short_song / "moc-chuan.json"))
-    info = arun.propose(song_project, "whisper-base", mode="all", models_root=fake_models, python=sys.executable)
+    # folders named relative to where the command runs (the worker runs elsewhere)
+    monkeypatch.chdir(song_project.parent)
+    info = arun.propose(Path(song_project.name), "whisper-base", mode="all",
+                        models_root=Path(os.path.relpath(fake_models, song_project.parent)), python=sys.executable)
     assert info["ok"], info.get("error")
     assert info["model"]["checked_by"] == "Người kiểm giấy phép" and info["peak_rss_mb"]
     answer = {t["id"]: t for line in json.load(open(short_song / "moc-chuan.json", encoding="utf-8"))["lines"]
@@ -347,6 +369,92 @@ def test_whisper_path_in_its_own_process(song_project, short_song, fake_models, 
     assert set(rows) == {"whisper-base", "whisper-base+M1"}
     assert float(rows["whisper-base"]["bao_phu_pct"]) == round(100 * len(props) / len(answer), 1)
     assert float(rows["whisper-base+M1"]["bao_phu_pct"]) == 100.0
+
+
+@needs_ffmpeg
+def test_an_unsure_boundary_moves_only_the_end_of_the_syllable_before(song_project, short_song, fake_models,
+                                                                       monkeypatch):
+    from bokin_karaoke.importers.timing import BOUNDARY_REASON
+    st = ProjectStore(song_project)
+    p = st.load()
+    a, b = p["lines"][1]["tokens"][1:3]
+    for line in p["lines"]:  # only this boundary is unsure
+        for t in line["tokens"]:
+            t["review_reasons"] = [r for r in t.get("review_reasons", []) if not r.startswith("mốc tạm")]
+    a["start_ms"] += 30  # a start the model would put elsewhere
+    b["review_reasons"].append(f"{BOUNDARY_REASON} nằm giữa một chữ Suno dài 600 ms: nghe kiểm")
+    st.save(p, p["revision"], timing=True)
+    audio, _ = arun.voice_file(st.load(), song_project)
+    monkeypatch.setenv("FAKE_AUDIO", str(audio))
+    monkeypatch.setenv("FAKE_ANSWER", str(short_song / "moc-chuan.json"))
+    info = arun.propose(song_project, "whisper-base", mode="missing", models_root=fake_models, python=sys.executable)
+    assert info["ok"], info.get("error")
+    gold = json.loads((short_song / "moc-chuan.json").read_text(encoding="utf-8"))
+    answer = {t["id"]: t for line in gold["lines"] for t in line["tokens"]}
+    props = info["proposals"]
+    assert set(props) == {a["id"], b["id"]}
+    assert props[a["id"]]["start_ms"] == a["start_ms"]  # its start was not in doubt
+    assert "chỉ đuôi, đầu giữ mốc cũ" in props[a["id"]]["reasons"][0] and len(props[a["id"]]["reasons"]) <= 2
+    assert abs(props[a["id"]]["end_ms"] - min(answer[a["id"]]["end_ms"], props[b["id"]]["start_ms"])) <= 1
+    assert abs(props[b["id"]]["start_ms"] - answer[b["id"]]["start_ms"]) <= 1
+    # accepted: the tentative reason goes with the tentative times; one item to listen to per machine time
+    p, _ = arun.apply(song_project, Path(info["file"]))
+    got = {t["id"]: t for line in p["lines"] for t in line["tokens"]}
+    assert not [r for r in got[b["id"]]["review_reasons"] if r.startswith("mốc tạm")]
+    assert [r for r in got[a["id"]]["review_reasons"] if r.startswith("máy đề xuất")] == props[a["id"]]["reasons"][:1]
+
+
+def test_a_model_late_on_every_start_is_brought_onto_the_song_clock():
+    from bokin_karaoke.importers.timing import TEMP_REASON
+    n = 24
+    p = _project([[(f"t{k}", 1000 + 500 * k, 1450 + 500 * k) for k in range(n)]])
+    toks = p["lines"][0]["tokens"]
+    for t in toks:
+        t["review_reasons"] = []
+    toks[5]["review_reasons"] = [f"{TEMP_REASON}: chia đều"]  # not trusted: not measured
+    toks[5]["start_ms"] += 300
+    win = {"key": "W001", "audio_from_ms": 0}
+
+    def late(ms):
+        rows = [{"id": t["id"], "start_s": (1000 + 500 * k + ms) / 1000, "end_s": (1000 + 500 * k + ms + 300) / 1000}
+                for k, t in enumerate(toks)]
+        rows[3]["end_s"] = rows[4]["start_s"] - 0.04  # sung straight on: the end is "just before the next start"
+        return rows
+    res = {"W001": late(60)}
+    lag = arun._remove_lag(p, [win], res, {toks[-1]["id"]})
+    assert lag == {"ms": 60, "n": n - 2, "applied": True}
+    got = res["W001"]
+    assert abs(got[0]["start_s"] - 1.0) < 1e-9 and abs(got[0]["end_s"] - 1.36) < 1e-9  # a measured end stays
+    assert abs(got[3]["end_s"] - (got[4]["start_s"] - 0.04)) < 1e-9  # a tied end moves with the start
+    # too few trusted starts, or a lag under one frame: nothing changes
+    res = {"W001": late(15)}
+    assert arun._remove_lag(p, [win], res, set())["applied"] is False and abs(res["W001"][0]["start_s"] - 1.015) < 1e-9
+    for t in toks[:-arun.LAG_MIN_N + 2]:
+        t["review_reasons"] = [f"{TEMP_REASON}: chia đều"]
+    res = {"W001": late(60)}
+    assert arun._remove_lag(p, [win], res, set())["applied"] is False
+    for t in toks:
+        t["review_reasons"] = []
+    assert arun._remove_lag(p, [win], {"W001": late(60)}, None)["n"] == 0  # the whole song sent: nothing stays
+
+
+def test_the_end_of_the_syllable_before_is_the_next_start_across_lines():
+    order = [{"id": "L01T01"}, {"id": "L01T02"}, {"id": "L02T01"}, {"id": "L02T02"}, {"id": "L03T01"}]
+
+    def prop(s, e, *more):
+        return {"start_ms": s, "end_ms": e, "reasons": ["máy đề xuất", *more]}
+    proposals = {"L01T02": {**prop(1000, 1040), "guessed_end": True},  # held into the next line, no quiet after it
+                 "L02T01": prop(5950, 6400),
+                 "L02T02": prop(6400, 7300),  # ends after the next line starts
+                 "L03T01": prop(7200, 7600)}
+    missing: dict = {}
+    arun._shared_ends(order, {"L01T02", "L02T02"}, proposals, missing)
+    assert proposals["L01T02"]["end_ms"] == 5950 and "guessed_end" not in proposals["L01T02"]
+    assert proposals["L02T02"]["end_ms"] == 7200 and not missing
+    # nothing to share the boundary with: the old end stays
+    proposals = {"L01T02": {**prop(1000, 1040), "guessed_end": True}}
+    arun._shared_ends(order, {"L01T02"}, proposals, missing)
+    assert not proposals and "giữ mốc cũ" in missing["L01T02"]
 
 
 @needs_ffmpeg

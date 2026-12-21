@@ -50,9 +50,9 @@ class ModelError(Exception):
 
 def models_dir(given: str | os.PathLike | None = None) -> Path:
     if given:
-        return Path(given)
+        return Path(given).resolve()
     if os.environ.get("BOKIN_MODELS"):
-        return Path(os.environ["BOKIN_MODELS"])
+        return Path(os.environ["BOKIN_MODELS"]).resolve()
     return Path.home() / ".bokin-karaoke" / "models"
 
 

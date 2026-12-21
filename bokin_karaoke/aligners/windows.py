@@ -6,6 +6,7 @@ is added exactly once. A line with no known bound is not guessed: it is reported
 from __future__ import annotations
 
 from ..core.model import token_index
+from ..importers.timing import BOUNDARY_REASON, TEMP_REASON
 
 CONTEXT_MS = 1500
 MAX_MS = 25000
@@ -111,16 +112,32 @@ def place(windows: list[dict], results: dict[str, list[dict]], tolerance_ms: int
 
 def wanted(p: dict, mode: str, issue_ids: set[str] | None = None) -> set[str] | None:
     """Which tokens to send: 'all', 'missing' (no time, or a tentative one), 'warned' (missing plus those any check
-    points at). Locked tokens are never sent."""
+    points at). A start marked unsure at its boundary with the token before brings that token too (its end is the same
+    boundary; see end_only). Locked tokens are never sent."""
+    own, before = _wanted(p, mode, issue_ids)
+    return own | before
+
+
+def end_only(p: dict, mode: str, issue_ids: set[str] | None = None) -> set[str]:
+    """Tokens sent only because the token after starts at an unsure boundary: their start is not in doubt and stays
+    where it is; only their end may move."""
+    own, before = _wanted(p, mode, issue_ids)
+    return before - own
+
+
+def _wanted(p: dict, mode: str, issue_ids: set[str] | None) -> tuple[set[str], set[str]]:
     if mode == "all":
-        return {t["id"] for _, t in token_index(p).values() if not t.get("locked")}
-    out = set()
-    for _, t in token_index(p).values():
+        return {t["id"] for _, t in token_index(p).values() if not t.get("locked")}, set()
+    out, before = set(), set()
+    order = [t for line in p["lines"] for t in line["tokens"]]
+    for k, t in enumerate(order):
         if t.get("locked"):
             continue
-        tentative = any(r.startswith("mốc tạm") for r in t.get("review_reasons", []))
-        if t.get("start_ms") is None or t.get("end_ms") is None or tentative:
+        reasons = t.get("review_reasons", [])
+        if t.get("start_ms") is None or t.get("end_ms") is None or any(r.startswith(TEMP_REASON) for r in reasons):
             out.add(t["id"])
+        if k and not order[k - 1].get("locked") and any(r.startswith(BOUNDARY_REASON) for r in reasons):
+            before.add(order[k - 1]["id"])
     if mode == "warned":
         idx = token_index(p)
         lines = {line["id"]: line for line in p["lines"]}
@@ -129,4 +146,4 @@ def wanted(p: dict, mode: str, issue_ids: set[str] | None = None) -> set[str] | 
                 out.add(i)
             elif i in lines:
                 out |= {t["id"] for t in lines[i]["tokens"] if not t.get("locked")}
-    return out
+    return out, before

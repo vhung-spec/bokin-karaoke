@@ -226,6 +226,7 @@ def read_any(path: Path, duration_ms: int | None = None) -> tuple[str, list[Word
 
 OVERLAP_NOTE_MS = 80
 TEMP_REASON = "mốc tạm"
+BOUNDARY_REASON = f"{TEMP_REASON}: ranh giới với tiếng trước"  # the end of the token before is as unsure as this start
 
 
 def fill_gaps(p: dict, proposals: dict[str, dict], min_ms: int = 80) -> int:
