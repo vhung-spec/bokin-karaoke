@@ -160,6 +160,28 @@ và đuôi; M1 thô, M1, máy thô, máy sau độ trễ, máy đưa ra, lai), `
 kèm bài đánh giá; tệp đề xuất cũ không có vết thì cột máy thô ghi trống, tóm tắt ghi "không khôi phục được". Thư mục
 ra chứa dữ liệu bài thật: để ngoài git.
 
+## K7: phách, duyệt theo câu (21/12/2026)
+
+**Phách** (`media/beats.py`, lệnh `phach`): độ mạnh khởi âm theo phổ (16 kHz, bước 10 ms), nhịp theo tự tương quan có
+ưu tiên quanh 70 BPM, đặt phách bằng quy hoạch động (Ellis 2007), dời mỗi phách tới đỉnh gần nhất ±2 khung, cộng 16
+ms. Máy đo (không phải bằng chứng đúng nhạc):
+
+| Tệp | Nhịp | Lặp sau một phách | Trên phách / giữa phách | Đều | Kết luận |
+|---|---|---|---|---|---|
+| Bài thử tổng hợp (đáp án 66 BPM) | 66 | 0,79 | | dưới 0,02 | dùng được; phách lệch đáp án trung vị ≤ 15 ms |
+| Nhạc đệm bài thật đầu tiên | 75,85 | 0,567 | 1,96 | 0,015 | dùng được, 357 phách, 2,0 s |
+| Tiếng ồn trắng, im lặng | | 0,02–0,06 | (tiếng ồn 5,8) | | không dùng |
+
+Tiếng ồn trắng có "trên phách / giữa phách" cao vì quy hoạch động đặt phách lên đỉnh ngẫu nhiên: thước "lặp lại sau
+một phách" (tự tương quan ở đúng chu kỳ phách, ngưỡng 0,2) là thước chặn nó. Chấm báo vào đặt theo phách máy dò luôn
+có mục nghe kiểm. **Chưa có**: phách người gõ trên bài thật để đo trung vị ≤ 50 ms, p90 ≤ 100 ms; hai đoạn chấm báo
+vào trên bài thật chờ chủ nghe.
+
+**Duyệt theo câu**: lời duyệt bài ghi mã từng câu (tiếng, lời, mốc, chấm báo vào; phách trước câu khi chấm tự động; mã
+băm nhạc đệm). Sửa sau khi duyệt chỉ mở lại câu đổi mã. Trên bài thật đầu tiên, lần sửa một chữ của lời đã bắt
+nghe lại cả bài; nay chỉ một câu. Bốn kết quả nghe (Đúng / sớm / muộn / Chưa rõ) gắn với mốc lúc nghe; câu sớm, muộn,
+chưa rõ chặn cổng "Đủ điều kiện giao".
+
 ## Việc còn lại (cần bài thật và người nghe)
 
 1. Trên bài thật đầu tiên của chủ (khi có nhạc đệm không giọng): `tham-do`, người nghe đặt và khóa mốc

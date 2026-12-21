@@ -195,7 +195,8 @@ def test_editor_page_tap_drag_undo_reload(work, tmp_path):
         server.should_exit = True
         th.join(timeout=10)
     out = json.loads(r.stdout.strip().splitlines()[-1])
-    assert out["errors"] == [], out
+    assert out["errors"] == [], json.dumps(out, ensure_ascii=False)
+    assert out["chosen"] == "backing,lyrics", out["chosen"]
     assert out["hashGone"]
     assert out["literalHtml"] == 1 and out["injected"] == 0  # lyrics shown as text, never as HTML
     assert out["tappedStarts"] == out["chips"] and out["increasing"] and out["tapSource"] == "tap"
@@ -206,4 +207,9 @@ def test_editor_page_tap_drag_undo_reload(work, tmp_path):
     assert "lỗi chặn" in out["techText"] or "đạt kiểm máy" in out["techText"]
     assert "Người nghe thử" in out["listenText"] and "đã nghe duyệt" in out["listenText"]
     assert out["anchorDeltas"] == [0] * 8 + [100] * (out["chips"] - 8)  # the rest of the section moved together
-    assert "cần nghe lại" in out["staleText"]
+    assert "cần nghe lại 1 câu" in out["staleText"] and "các câu khác giữ duyệt" in out["staleText"]
+    assert out["rvLine"] == out["changedLine"] == "L02" and out["rvSummary"].startswith("Còn ")
+    assert out["nudgeDeltas"] == {"L01": [0] * 6, "L02": [20] * 6}  # the whole line, nothing else
+    assert "đã nghe duyệt" in out["reheardText"] and "nghe lại 1 câu" in out["reheardText"]
+    assert out["rvStates"]["L02"] == "ok" and out["rvAfter"]["left"] == out["rvBefore"]["left"] - 1
+    assert len(out["gates"]) == 3 and "Xuất xem thử" in out["gates"][0]

@@ -154,7 +154,23 @@ def check(p: dict, *, official: bool = False, template: dict | None = None, layo
     if official:
         if not a.get("backing"):
             add("error", "asset", "backing", "chưa chọn nhạc đệm xuất")
-    return out
+    return heard(p, out)
+
+
+def heard(p: dict, issues: list[Issue]) -> list[Issue]:
+    """A warning of a line a listener judged "Đúng" as it is now is information: it was heard (core.review). Errors stay
+    errors. A later change to the line reopens its warnings."""
+    if not p.get("line_reviews"):
+        return issues
+    from .review import line_state, where_line
+    of = where_line(p)
+    lines = {x["id"]: x for x in p.get("lines", [])}
+    ok = {lid for lid, line in lines.items() if line_state(p, line)["state"] == "ok"}
+    for i in issues:
+        if i.level == "warning" and of.get(i.where) in ok:
+            i.level = "info"
+            i.message += " (đã nghe: Đúng)"
+    return issues
 
 
 def errors(issues: list[Issue]) -> list[Issue]:
@@ -186,18 +202,33 @@ def listening_status(p: dict) -> dict:
     """Whether a person has listened and approved this timing. Kept apart from the machine checks: an export can be
     technically clean and still be waiting for an ear. An approval holds for the timing revision and backing it was given
     for; a later change to the times, the words or the backing makes it stale."""
+    from .review import changed_lines, reheard
     rec = p.get("listening")
     backing = (p.get("assets", {}).get("backing") or {}).get("sha256")
     if not rec:
         return {"state": "waiting", "text": "chờ người nghe duyệt"}
     who = f"{rec.get('by')} ({rec.get('at')}, bản {rec.get('revision')})"
-    if rec.get("timing_revision") != p.get("timing_revision") or rec.get("backing_sha256") != backing:
-        return {"state": "stale", "by": rec.get("by"),
-                "text": f"{who} đã nghe, nhưng mốc, lời hoặc nhạc đệm đã đổi sau đó: cần nghe lại"}
+    again = ""
+    if rec.get("backing_sha256") != backing:
+        return {"state": "stale", "by": rec.get("by"), "scope": "song",
+                "text": f"{who} đã nghe, nhưng nhạc đệm đã đổi sau đó: cần nghe lại cả bài"}
+    if rec.get("timing_revision") != p.get("timing_revision"):
+        changed = changed_lines(p, rec)
+        if changed is None:  # an approval from before K7: no line fingerprints, the whole song again
+            return {"state": "stale", "by": rec.get("by"), "scope": "song",
+                    "text": f"{who} đã nghe, nhưng mốc, lời hoặc nhạc đệm đã đổi sau đó: cần nghe lại"}
+        done, left = reheard(p, rec, changed)
+        if left:
+            shown = ", ".join(left[:8]) + (f" và {len(left) - 8} câu nữa" if len(left) > 8 else "")
+            return {"state": "stale", "by": rec.get("by"), "scope": "lines", "lines": left, "reheard": done,
+                    "text": f"{who} đã nghe; sau đó đã sửa {len(changed)} câu: cần nghe lại {len(left)} câu ({shown}),"
+                            " các câu khác giữ duyệt"}
+        if done:
+            again = f"; nghe lại {len(done)} câu sau khi sửa ({', '.join(done[:8])})"
     note = f": {rec['note']}" if rec.get("note") else ""
     if rec.get("ok"):
-        return {"state": "approved", "by": rec.get("by"), "text": f"{who} đã nghe duyệt{note}"}
-    return {"state": "rejected", "by": rec.get("by"), "text": f"{who} nghe: chưa đạt{note}"}
+        return {"state": "approved", "by": rec.get("by"), "text": f"{who} đã nghe duyệt{note}{again}"}
+    return {"state": "rejected", "by": rec.get("by"), "text": f"{who} nghe: chưa đạt{note}{again}"}
 
 
 def status(p: dict, issues: list[Issue]) -> dict:

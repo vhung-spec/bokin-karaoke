@@ -95,13 +95,26 @@ class ProjectStore:
         tmp.write_text(json.dumps(st), encoding="utf-8")
         tmp.replace(self.history / "stack.json")
 
-    def _log(self, rev: int, label: str, timing: bool) -> None:
+    def _log(self, rev: int, label: str, timing: bool, ops: list[str] | None = None) -> None:
+        rec = {"at": round(time.time(), 3), "rev": rev, "label": label, "timing": timing}
+        if ops:
+            rec["ops"] = ops
         try:
             with open(self.history / "log.jsonl", "a", encoding="utf-8") as f:
-                f.write(json.dumps({"at": round(time.time(), 3), "rev": rev, "label": label, "timing": timing},
-                                   ensure_ascii=False) + "\n")
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         except OSError:
             pass  # a log, never a reason to lose an edit
+
+    def activity(self, event: str, **info) -> None:
+        """What a person or a job did that is not a save (play, pause, a job starting and ending), for the time per
+        stage (core.timelog). Never a reason to fail."""
+        rec = {"at": round(time.time(), 3), "event": event, **{k: v for k, v in info.items() if v is not None}}
+        try:
+            self.history.mkdir(parents=True, exist_ok=True)
+            with open(self.history / "activity.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
 
     def imported(self) -> dict | None:
         """The project as first made (its imported marks), or the oldest revision kept"""
@@ -128,7 +141,7 @@ class ProjectStore:
             self._log(p["revision"], "tạo", True)
             return p
 
-    def save(self, p: dict, base_revision: int, *, timing: bool, label: str = "") -> dict:
+    def save(self, p: dict, base_revision: int, *, timing: bool, label: str = "", ops: list[str] | None = None) -> dict:
         """p is the whole new state made from base_revision"""
         with self.lock:
             cur = self.load()
@@ -147,7 +160,7 @@ class ProjectStore:
             st["labels"][str(cur["revision"])] = label
             st["redo"] = []
             self._write_stack(st)
-            self._log(p["revision"], label, timing)
+            self._log(p["revision"], label, timing, ops)
             return p
 
     def edit(self, base_revision: int, ops: list[dict], label: str = "") -> tuple[dict, list[str]]:
@@ -158,7 +171,8 @@ class ProjectStore:
             raise Conflict(cur["revision"])
         work = copy.deepcopy(cur)
         timing, notes = apply_ops(work, ops)
-        return self.save(work, base_revision, timing=timing, label=label or ",".join(o.get("op", "?") for o in ops)), notes
+        kinds = [str(o.get("op", "?")) for o in ops]
+        return self.save(work, base_revision, timing=timing, label=label or ",".join(kinds), ops=kinds), notes
 
     def _jump(self, base_revision: int, frm: str, to: str) -> dict:
         with self.lock:

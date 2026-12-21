@@ -55,8 +55,23 @@
   thuật, không rõ thì `unknown`), `moc.csv` (mọi tiếng, đầu và đuôi, các bước M1 thô → lai, nhóm merged/entry/held/
   ordinary/missing, neo), theo mẫu của bộ đối soát kèm bài đánh giá ChatGPT; ra thư mục mới, dữ liệu bài thật ngoài git.
   `.github/workflows/windows.yml`: máy Windows của GitHub (không phải máy của chủ), bài tổng hợp, thư mục tên tiếng Việt.
-- `store.py` còn ghi `history/import.json.gz` (mốc nhập, M1, không bao giờ dọn) và `history/log.jsonl` (giờ, bản, thao
-  tác: phút thao tác). `media/sync.py`: tương quan thấp (≥ 0,15) mà ≥ 4 cửa sổ cùng lệch trong 10 ms thì nhận.
+- `store.py` còn ghi `history/import.json.gz` (mốc nhập, M1, không bao giờ dọn), `history/log.jsonl` (giờ, bản, thao
+  tác, `ops`) và `history/activity.jsonl` (`activity()`: phát, dừng, xem thử, rời/quay lại trang, việc nền; máy chủ nhận
+  `POST /api/activity` chỉ các sự kiện trong `ACTIVITY`). `media/sync.py`: tương quan thấp (≥ 0,15) mà ≥ 4 cửa sổ cùng
+  lệch trong 10 ms thì nhận.
+- K7: `media/beats.py` (phách của nhạc đệm: onset phổ, tự tương quan ưu tiên 70 BPM, DP Ellis, `verdict`: ≥ 8 phách,
+  `repeat` ≥ `REPEAT_MIN` (tiếng ồn có phách giả trên đỉnh: chặn ở đây), on_beat, đều; lệnh `phach`; `beats_source`
+  `kind: auto` thì chấm báo vào tự đặt có mục "chấm báo vào theo phách máy dò: nghe kiểm"). `core/review.py` (duyệt
+  theo câu: `line_hash` = tiếng, lời, mốc, chấm báo vào của câu, phách 8 s trước câu khi chấm tự động, mã băm nhạc đệm;
+  `listen` ghi `line_hashes`; sửa thì chỉ câu đổi mã mở lại, câu nghe lại "Đúng" sau lời duyệt bài thì đóng; bản duyệt
+  không có `line_hashes` thì cả bài như cũ; `queue`, `summary`). `edit.py`: `review_line` (kết quả gắn `hash`; "Đúng"
+  cần mọi tiếng có đầu), `nudge_line` (cả câu, tiếng trước chạm thì cắt đuôi, không dời tiếng khóa; tiếng chưa có
+  đuôi giữ không đuôi), `restore_line` (`before_ai` ghi khi nhận đề xuất), `proposals_applied` (mô hình đã góp mốc).
+  `core/rights.py` (`quyen.csv` theo mẫu, ở thư mục dự án/cha/ông, chỉ đọc; ngày theo múi giờ của dòng), `core/gates.py`
+  (`evaluate`: ba cổng `xem_thu`, `giao`, `phat_hanh`, một hàm cho lệnh `cong`, trang, `xuat --cong`, `lo --cong`;
+  mô hình `commercial_review_pending` của `registry` chặn phát hành tới khi bảng có dòng `model:<tên>`),
+  `core/timelog.py` (`cong-doan`: thời gian theo công đoạn từ log và activity, cột theo mẫu `cong_doan.csv`). Trang:
+  thẻ `#reviewCard` (phím G J D S M R . , C), `#gates`, `#expGate`. Bài thử `tests/test_k7.py`.
 - `bokin_karaoke/jobs/batch.py` (K5): lô là thư mục (`lo.db` SQLite có `meta.schema`, `lo.log`, `log/viec-N-lan-M.log`,
   `khoa/`); một cửa sổ chạy mỗi lô (khóa `lo.lock`), mỗi việc một tiến trình (`python -m bokin_karaoke.jobs.batch _viec
   <lô> <số> <lần>`) giữ khóa riêng của việc: khôi phục đợi việc còn sống, xếp lại việc đã chết và xóa `.tmp-*-lo<số>`;

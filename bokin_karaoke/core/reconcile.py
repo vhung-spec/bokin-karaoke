@@ -55,6 +55,7 @@ KINDS = (
     ("long", "", None, "long", "listen"),
     ("short", "", None, "short", "listen"),
     ("layout", "dòng dài", None, "shrunk-line", "view"),
+    ("layout", "chấm báo vào theo phách máy", None, "countin-guessed", "listen"),
     ("layout", "chấm báo vào", None, "no-countin", "technical"),
     ("layout", "", None, "layout", "view"),
     ("sync", "", None, "sync", "technical"),
@@ -226,7 +227,7 @@ def write(folder: Path, out: Path, *, revision: int | None = None, proposal: Pat
     tmp.mkdir(parents=True)
     texts = {"ghi-chu.csv": _csv(note_rows, NOTE_FIELDS + NOTE_EXTRA), "moc.csv": _csv(mark_rows, MARK_FIELDS + MARK_EXTRA)}
     for name, text in texts.items():
-        (tmp / name).write_text("\ufeff" + text, encoding="utf-8")
+        (tmp / name).write_bytes(("\ufeff" + text).encode("utf-8"))  # "\n" as made, on Windows too (the hashes)
     by = {}
     for r in note_rows:
         by.setdefault(r["category"], 0)

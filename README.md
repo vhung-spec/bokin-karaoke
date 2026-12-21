@@ -8,7 +8,10 @@ theo đoạn, mẫu kênh, xem thử vùng cảnh báo, dựng thử trọn bài
 đo trên bài thử tổng hợp; chưa đo trên giọng hát thật. **K5** (dựng hàng loạt, đóng gói, bàn giao): xong, thử trên
 bài tổng hợp. **K6** (đối soát bài thật đầu tiên, 0.5.3): nguyên nhân 28 ranh giới dời sớm đã tìm ra và sửa ở bước
 nhập; lệnh `doi-soat`; xem `docs/can-tu-dong.md` mục K6. Một bài thật đã được nghe duyệt; các ranh giới lệch nhiều
-chờ người nghe. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
+chờ người nghe. **K7** (0.6.0): duyệt theo câu (Đúng / Chữ chạy sớm / Chữ chạy muộn / Chưa rõ; nhích cả câu 20, 50
+ms; giữ bản cũ; sửa câu nào chỉ câu đó phải nghe lại), dò phách của nhạc đệm cho chấm báo vào (máy dò thì phải nghe
+kiểm; thiếu thì gõ tay 3 phách), ba cổng giao theo bảng quyền `quyen.csv`, thời gian từng công đoạn (`cong_doan.csv`).
+Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
 
 ## Màn biên tập (dùng hằng ngày)
 
@@ -33,8 +36,14 @@ người khác). `--goc` là thư mục làm việc (ghi được nhiều thư m
 - **Cần nghe kiểm**: ba vùng đáng nghe nhất, bấm để nghe đúng chỗ, hoặc "Xem thử" để dựng đúng vùng đó (tiếng theo nguồn
   đang chọn: chọn Có giọng để nghe chữ chạy với giọng hát); danh sách đủ ở "Tất cả mục kiểm".
 - **Hai trạng thái** (thẻ bên phải): *Kỹ thuật* là kết quả máy kiểm (lỗi chặn, mục cần nghe); *Người nghe* là lời duyệt
-  của người đã nghe (ghi tên, bấm "Đã nghe, đạt" hoặc "Chưa đạt"). Sửa mốc sau khi duyệt thì thành "cần nghe lại";
-  đổi mẫu, nền không làm mất lời duyệt. Bản xuất ghi cả hai trạng thái.
+  của người đã nghe (ghi tên, bấm "Đã nghe, đạt" hoặc "Chưa đạt"). Sửa mốc sau khi duyệt thì chỉ các câu bị sửa "cần
+  nghe lại", các câu khác giữ duyệt; đổi nhạc đệm thì nghe lại cả bài; đổi mẫu, nền không làm mất lời duyệt. Bản xuất
+  ghi cả hai trạng thái. Dưới hai trạng thái là **ba cổng** (mục K7 bên dưới).
+- **Duyệt theo câu** (thẻ "Duyệt theo câu", K7): app đưa lần lượt các câu cần nghe. G nghe câu (từ 1,8 s trước tới 0,9
+  s sau câu, bằng bản có giọng), rồi chọn một trong bốn: D **Đúng** (sang câu sau), S **Chữ chạy sớm**, M **Chữ chạy
+  muộn**, R **Chưa rõ**. Chữ sớm thì bấm +20 hoặc +50 ms (phím `.`, Shift+`.`), chữ muộn thì −20, −50 ms (`,`): cả câu
+  dời rồi tự nghe lại. Câu máy đã đề xuất có "Mốc hiện tại / Bản cũ" để so, và "Giữ bản cũ" để về mốc trước đề xuất.
+  Câu cần chấm báo vào mà chưa có phách: trong lúc nghe bấm C đúng 3 phách trước chỗ vào hát. J sang câu cần nghe sau.
 - **Mẫu** (thanh trên): mẫu chung và mẫu kênh (thư mục `mau/`); đổi mẫu không đổi mốc.
 - **Xem thử 15 s** quanh chỗ đang nghe (cùng chữ, phông, bộ lọc như bản cuối); **Xuất…** chọn mẫu, bản hát mẫu.
 
@@ -236,6 +245,63 @@ trống; ghi `bien-ban-lo.md`):
 .venv/bin/python -m bokin_karaoke lo-thu /tmp/thu-lo
 ```
 
+## Duyệt theo câu, phách, cổng giao, thời gian (K7)
+
+Mọi việc trên màn biên tập đều có lệnh tương ứng; trang, lệnh và lô dùng chung một hàm quyết định, nên ra cùng kết quả.
+
+- **Phách của nhạc đệm** (chấm báo vào): bản duyệt có tệp phách thì app dùng tệp đó. Không có thì máy dò:
+
+  ```bash
+  .venv/bin/python -m bokin_karaoke phach "Du an/Ten bai" --ghi
+  ```
+
+  Máy dò từ nhạc đệm (nhịp ưu tiên quanh 70 BPM, `--bpm-goi-y`), in nhịp, độ rõ và lý do nếu không tin được (nhịp
+  không rõ, nhạc tự do, quá ít phách thì không ghi; `--van-ghi` để ghi cả khi đó). Chấm báo vào đặt theo phách máy
+  dò luôn mang mục "chấm báo vào theo phách máy dò: nghe kiểm". Chỉ thiếu một hai chỗ thì gõ tay nhanh hơn (phím C
+  trên thẻ Duyệt theo câu); chấm báo vào gõ tay của câu nào thì giữ nguyên cho câu đó. Phách từ tệp không bị lệnh dò
+  đè (trừ khi `--thay`).
+- **Hàng câu cần nghe** và ghi kết quả một câu bằng lệnh:
+
+  ```bash
+  .venv/bin/python -m bokin_karaoke hang-nghe "Du an/Ten bai"
+  ```
+
+  ```bash
+  .venv/bin/python -m bokin_karaoke cau "Du an/Ten bai" L07 dung --nguoi "Tên người nghe"
+  ```
+
+  Kết quả: `dung`, `som` (chữ chạy sớm), `muon`, `chua-ro`. `--nhich 50` (hoặc `-50`) dời cả câu, `--giu-ban-cu` về
+  mốc trước đề xuất của máy; ghi cả hai cùng kết quả thì là một lần sửa (Ctrl+Z hoàn tác một lần). Mỗi kết quả gắn với
+  mốc lúc nghe: câu đổi sau đó thì phải nghe lại. Lời duyệt cả bài ghi mã của từng câu; sửa mốc, lời hay chấm báo
+  vào của câu nào thì chỉ câu đó mở lại, nghe xong hết các câu mở lại thì bài lại "đã nghe duyệt". Bản duyệt cũ (trước
+  K7) không có mã từng câu: sửa thì nghe lại cả bài như trước.
+- **Ba cổng** (thẻ Trạng thái, hộp Xuất, lệnh `cong`):
+
+  ```bash
+  .venv/bin/python -m bokin_karaoke cong "Du an/Ten bai" --nen-tang youtube --kenh "Tên kênh" --lanh-tho VN
+  ```
+
+  *Xuất xem thử*: không lỗi chặn bản nháp; quyền xem thử nội bộ (chưa có bảng quyền thì vẫn xem thử nội bộ được, kèm
+  ghi chú). *Đủ điều kiện giao*: không lỗi chặn bản chính thức, đã nghe duyệt, không còn câu "sớm, muộn, chưa rõ",
+  quyền làm video karaoke và hiện lời (nhạc và lời) và quyền dùng bản đệm. *Được phép phát hành*: thêm nơi phát hành
+  (nền tảng, lãnh thổ), quyền đưa lên YouTube đúng kênh, lãnh thổ, còn hạn ở ngày phát hành, `content_id_reference` =
+  `ineligible_karaoke` (bản karaoke không làm tham chiếu Content ID), ghi rõ có dùng AI; mô hình còn chờ kiểm giấy phép
+  thương mại (dragonSwing: `commercial_review_pending`) đã góp mốc thì chặn tới khi bảng quyền có dòng duyệt cho mô
+  hình đó (`asset_role` = `model:dragonswing-vi`). `--can giao` trả mã 1 khi chưa qua. `xuat --cong giao` và `lo them
+  --cong giao` chỉ dựng khi qua cổng (lô xét lại lúc dựng: quyền hết hạn trong lúc chờ thì việc lỗi, có lý do). Bản xuất
+  ghi các cổng, tên bảng quyền và mô hình đã góp mốc vào `render_manifest.json`.
+- **Bảng quyền** `quyen.csv` (cột theo mẫu của bộ đối soát; mỗi dòng một tài sản hay một quyền do một bên cấp): đặt
+  trong thư mục dự án, hoặc thư mục cha, ông (một bảng cho cả kho bài). Dòng thuộc bài theo `song_id` (lệnh `cong` in
+  `ma_bai`), vai `asset_role` (`work`, `backing`, `mix`, ...). Chỉ dòng `status` = `approved`, trong `valid_from` ..
+  `valid_until` (ngày theo `timezone` của dòng, trống là giờ Việt Nam) mới tính. App chỉ đọc bảng, không giữ giấy tờ.
+- **Thời gian công đoạn**: app ghi mỗi lần lưu (thao tác gì) và các việc giữa hai lần lưu (phát, dừng, xem thử, rời
+  trang, quay lại, việc chạy nền) vào `history/`. Lệnh sau chia thời gian người làm theo công đoạn (nhập, nghe, sửa,
+  kiểm, chờ máy, nghỉ) theo mẫu `cong_doan.csv`:
+
+  ```bash
+  .venv/bin/python -m bokin_karaoke cong-doan "Du an/Bai 1" "Du an/Bai 2" --ra "Bao cao/cong-doan.csv" --nguoi NV01
+  ```
+
 ## Bài thật
 
 Bản duyệt hiện có của bài thử thật chỉ có bản **có giọng**. Cần xuất **nhạc đệm không giọng** từ dự án phối nhạc
@@ -279,8 +345,8 @@ trăng và `check_video.py`. D: bản duyệt chỉ có bản có giọng: phả
 
 `tests/test_core.py` (không cần FFmpeg), `tests/test_export.py` (cần FFmpeg, ~3 phút), `tests/test_editor.py` (máy
 chủ của màn biên tập: mã phiên, chặn trang lạ, thư mục ngoài; tạo, sửa, xung đột, hoàn tác; và trang thật trong
-Chromium: bấm T theo nhạc, kéo trên sóng, Alt+←, Ctrl+Z, khóa, mở lại, chọn mẫu, duyệt nghe, neo đoạn; cần Node và
-Playwright), `tests/test_k3.py` (bản duyệt: vai, lời, mốc, sửa tệp bị phát hiện, không ghi vào bản duyệt; neo đoạn;
+Chromium: bấm T theo nhạc, kéo trên sóng, Alt+←, Ctrl+Z, khóa, mở lại, chọn mẫu, duyệt nghe, neo đoạn, thẻ duyệt
+theo câu: nhích +20 ms, Đúng, chỉ câu đã sửa mở lại; cần Node và Playwright), `tests/test_k3.py` (bản duyệt: vai, lời, mốc, sửa tệp bị phát hiện, không ghi vào bản duyệt; neo đoạn;
 hai trạng thái; xem thử có giọng; mẫu kênh; dòng dài không tràn; dựng thử C, D), `tests/test_k4.py` (căn tự động:
 CTC, cửa sổ, đuôi theo giọng, chấm, tệp chuẩn chỉ đọc, bảng đo, đề xuất không đè tiếng khóa hay đã sửa và không chồng
 nhau, mô hình chưa kiểm hoặc CC BY-NC bị từ chối, mô hình chạy tiến trình riêng, vượt RAM, thiếu thư viện, sai mã băm;
@@ -290,6 +356,9 @@ bài khác; đóng gói: giấy phép, không trọng số, không khóa, không
 đổi chữ về tiếng thật: cách viết đọc giống, chữ kéo dài, tiếng hát khác chữ, mảnh thừa, Suno thiếu chữ cái; bài tự viết
 đổi chữ bằng máy; ranh giới sau chữ kéo dài ở đầu chữ Suno), `tests/test_k6.py` (bảng đối soát `doi-soat`: đúng số
 mục kiểm, mỗi tiếng một đầu một đuôi, neo mỗi tiếng một lần, tệp đề xuất cũ không bịa mốc máy, không ghi đè),
+`tests/test_k7.py` (phách của bài tổng hợp, không phách trong tiếng ồn; sửa một câu chỉ mở lại câu đó, đổi nền giữ
+duyệt, đổi nhạc đệm mở lại cả bài, bản duyệt cũ; bốn kết quả nghe; nhích câu; giữ bản cũ; ba cổng với bảng quyền,
+quyền hết hạn khi lô đang chờ; mô hình chờ kiểm giấy phép; lệnh, trang, lô cùng quyết định; thời gian từng công đoạn),
 `tests/test_separate.py` (giọng = bản có giọng trừ nhạc đệm, đúng từng mẫu; bản đã master, lệch mẫu,
 nhạc bị nén, bản mã hóa lại thì từ chối). Gồm bộ mẫu Bến đò trăng (13 bài thử của
 bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:

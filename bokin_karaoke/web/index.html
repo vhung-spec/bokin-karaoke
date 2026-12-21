@@ -87,10 +87,39 @@
       <div id="lines"></div>
     </section>
     <aside class="pane side">
+      <div class="card" id="reviewCard">
+        <h3>Duyệt theo câu</h3>
+        <p class="st"><span id="rvSummary"></span> <button id="rvNext" type="button" class="mini" title="Câu cần nghe tiếp theo (J)">Câu tiếp theo</button></p>
+        <div id="rvBox" hidden>
+          <div class="rvhead"><b id="rvId"></b> <span id="rvState" class="pill"></span> <span id="rvTime" class="muted small"></span></div>
+          <div id="rvStrip" class="strip"></div>
+          <ul id="rvReasons" class="reasons"></ul>
+          <div class="btns">
+            <button id="rvPlay" type="button" title="Nghe câu này (G)">▶ Nghe câu</button>
+            <span class="seg" id="rvAB" hidden role="group" aria-label="Chữ sáng theo"><button id="rvA" type="button" class="on">Mốc hiện tại</button><button id="rvB" type="button">Bản cũ</button></span>
+          </div>
+          <div class="btns verdicts" role="group" aria-label="Kết quả nghe câu này">
+            <button id="rvOk" type="button" class="okb" title="D">Đúng</button>
+            <button id="rvEarly" type="button" title="S">Chữ chạy sớm</button>
+            <button id="rvLate" type="button" title="M">Chữ chạy muộn</button>
+            <button id="rvUnclear" type="button" title="R">Chưa rõ</button>
+          </div>
+          <div class="btns nudges" id="rvNudge">
+            <span class="muted small">Chữ sớm, dời muộn:</span><button type="button" data-d="20" title=".">+20</button><button type="button" data-d="50" title="Shift+.">+50 ms</button>
+            <span class="muted small">Chữ muộn, dời sớm:</span><button type="button" data-d="-20" title=",">−20</button><button type="button" data-d="-50" title="Shift+,">−50 ms</button>
+          </div>
+          <div class="btns">
+            <button id="rvKeep" type="button" hidden title="Về mốc trước đề xuất của máy">Giữ bản cũ</button>
+            <button id="rvTap" type="button" hidden title="Trong lúc nghe, bấm đúng 3 phách trước chỗ vào hát (phím C)">Gõ chấm báo vào</button>
+          </div>
+          <p class="muted small">Nhích cả câu rồi tự nghe lại. Sửa câu nào thì chỉ câu đó phải nghe lại.</p>
+        </div>
+      </div>
       <div class="card" id="statusCard">
         <h3>Trạng thái</h3>
         <p class="st"><b>Kiểm máy:</b> <span id="stTech"></span></p>
         <p class="st"><b>Người nghe:</b> <span id="stListen"></span></p>
+        <ul id="gates" class="gates"></ul>
         <div class="form two">
           <label>Tên người nghe <input id="lsName" maxlength="80" autocomplete="name"></label>
           <label>Ghi chú (chỗ lỗi, giây) <input id="lsNote" maxlength="500"></label>
@@ -146,6 +175,10 @@
         <h3>Phím tắt</h3>
         <dl class="keys">
           <dt>Space</dt><dd>phát / dừng</dd>
+          <dt>G, J</dt><dd>nghe câu đang duyệt; câu cần nghe tiếp theo</dd>
+          <dt>D S M R</dt><dd>câu này: Đúng / chữ chạy sớm / chữ chạy muộn / chưa rõ</dd>
+          <dt>. ,</dt><dd>nhích cả câu muộn hơn / sớm hơn 20 ms (thêm Shift: 50 ms), rồi nghe lại</dd>
+          <dt>C</dt><dd>gõ chấm báo vào: 3 phách trước chỗ vào hát, trong lúc nghe</dd>
           <dt>T</dt><dd>bấm đầu tiếng kế tiếp (đuôi tiếng trước nếu chưa có)</dd>
           <dt>H (giữ)</dt><dd>nhấn: đầu tiếng, nhả: đuôi tiếng</dd>
           <dt>A</dt><dd>neo: tiếng đang chọn vào ở chỗ đang nghe, phần sau của đoạn dời theo (Shift+A: tới hết bài)</dd>
@@ -168,6 +201,7 @@
     <label>Mẫu <select id="expTemplate"></select></label>
     <label><input id="expGuide" type="checkbox"> Cả bản hát mẫu (tiếng là bản có giọng đã duyệt)</label>
     <label><input id="expDraft" type="checkbox"> Bản nháp (xuất được cả khi còn tiếng chưa có mốc; lỗi khác vẫn chặn)</label>
+    <label>Chỉ xuất khi qua cổng <select id="expGate"><option value="">(không đòi cổng nào: ghi trạng thái các cổng vào bản kê)</option><option value="xem_thu">Xuất xem thử</option><option value="giao">Đủ điều kiện giao</option><option value="phat_hanh">Được phép phát hành</option></select></label>
     <p id="expState" class="muted"></p>
     <div id="expProgress" hidden><progress id="expBar" max="1" value="0"></progress> <span id="expPct"></span></div>
     <ul id="expLog" class="log"></ul>

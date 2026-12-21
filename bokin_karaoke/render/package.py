@@ -119,12 +119,22 @@ def _issue(level, code, where, msg, at=None):
 
 def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | None = None, with_guide: bool = False,
            template_name: str | None = None, official: bool = True, fonts_dir: Path | None = None, crf: int = 18,
-           preset: str = "veryfast", on_progress=None, should_stop=None, log=print) -> dict:
+           preset: str = "veryfast", on_progress=None, should_stop=None, log=print, gate: str | None = None) -> dict:
+    """gate: the gate this output must pass (core.gates: xem_thu, giao, phat_hanh), checked when the job starts (a right
+    that ran out while the job waited in a batch stops it). None: no gate asked; the gates are still written to the
+    manifest."""
+    from ..core.gates import GATES, evaluate
     t_all = time.time()
     project_dir = Path(project_dir).resolve()  # FFmpeg runs inside the work folder: relative paths would miss
     p = model.load(project_dir / "project.json")
     job_id = job_id or time.strftime("%Y%m%d-%H%M%S")
     template = load_template(template_name or p.get("template") or "moon-v1", template_dirs(project_dir))
+    if gate is not None and gate not in GATES:
+        raise ExportError(f"cổng không rõ {gate!r} (có: {', '.join(GATES)})")
+    gates = evaluate(project_dir, p, template=template)
+    if gate is not None and not gates["gates"][gate]["ok"]:
+        why = "\n".join(f"- {b}" for b in gates["gates"][gate]["blockers"][:8])
+        raise ExportError(f"chưa qua cổng \"{GATES[gate]}\":\n{why}")
     out_root = Path(out_root or project_dir / "xuat").resolve()
     final = out_root / folder_name(p, job_id)
     if final.exists():
@@ -244,6 +254,10 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
             "schema": 1, "kind": "bokin-karaoke-export", "job_id": job_id, "folder": final.name,
             "made_at": model.now_iso(), "official": official,
             "status": {"technical": qc["status"]["technical"]["text"], "listening": qc["status"]["listening"]},
+            "gate_asked": gate, "gates": {k: {"ok": v["ok"], "blockers": v["blockers"], "notes": v["notes"]}
+                                          for k, v in gates["gates"].items()},
+            "gates_at": gates["at"], "rights_ledger": Path(gates["ledger"]).name if gates["ledger"] else None,
+            "models": gates["models"],
             "project": {"project_id": p["project_id"], "revision": p["revision"], "timing_revision": p.get("timing_revision"),
                         "title": p.get("title"), "key_label": p.get("key_label"), "song": p.get("song"),
                         "duration_ms": p["duration_ms"]},

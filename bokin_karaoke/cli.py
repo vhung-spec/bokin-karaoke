@@ -42,6 +42,15 @@
   python -m bokin_karaoke lo huy <thư mục lô> <số việc> ...
   python -m bokin_karaoke lo-thu <thư mục ra>          dựng thử lô (10 bài tổng hợp, một việc sai có chủ ý)
   python -m bokin_karaoke dong-goi <thư mục ra>        kiểm giấy phép rồi đóng gói app (zip)
+  K6, K7:
+  python -m bokin_karaoke doi-soat <thư mục dự án> --ra <thư mục mới> [--ban N] [--de-xuat <tệp>]   bảng đối soát CSV
+  python -m bokin_karaoke phach <thư mục dự án> [--ghi] [--bpm-goi-y 70]   dò phách nhạc đệm cho chấm báo vào (nghe kiểm)
+  python -m bokin_karaoke hang-nghe <thư mục dự án> [--het]   các câu cần nghe, theo thứ tự bài, kèm trạng thái
+  python -m bokin_karaoke cau <thư mục dự án> <L03> [dung|som|muon|chua-ro] --nguoi "Tên" [--nhich +20] [--giu-ban-cu]
+  python -m bokin_karaoke cong <thư mục dự án> [--can giao] [--nen-tang youtube --kenh "..." --lanh-tho VN]
+          ba cổng: Xuất xem thử / Đủ điều kiện giao / Được phép phát hành (bảng quyền quyen.csv)
+  python -m bokin_karaoke cong-doan <thư mục dự án> [...] --ra cong_doan.csv [--nguoi ma] [--cach M1] [--thu-tu 1]
+  xuat ... --cong xem-thu|giao|phat-hanh, lo them ... --cong ...: chỉ dựng khi qua cổng (lô xét lại lúc chạy)
 """
 
 from __future__ import annotations
@@ -257,7 +266,8 @@ def cmd_xuat(a) -> int:
     from .render.package import ExportError, export
     try:
         r = export(Path(a.folder), out_root=a.ra and Path(a.ra), with_guide=a.hat_mau, template_name=a.mau,
-                   official=not a.nhap, log=lambda s: print(s, file=sys.stderr))
+                   official=not a.nhap, log=lambda s: print(s, file=sys.stderr),
+                   gate=GATE_ARG[a.cong] if a.cong else None)
     except ExportError as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -452,6 +462,153 @@ def cmd_nhan_de_xuat(a) -> int:
     from .aligners import run as arun
     _, notes = arun.apply(Path(a.folder), Path(a.file))
     _print(notes)
+    return 0
+
+
+def cmd_phach(a) -> int:
+    """The backing's beats found by the machine, for the count-in dots; --ghi keeps them (a guess to listen to)."""
+    from .core.edit import EditError
+    from .core.store import Conflict, ProjectStore
+    from .importers.assets import AssetError, verify
+    from .media import beats
+    st = ProjectStore(Path(a.folder))
+    p = st.load()
+    try:
+        f = verify(p, "backing", Path(a.folder))
+    except AssetError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    if f is None:
+        print("chưa có nhạc đệm", file=sys.stderr)
+        return 2
+    r = beats.analyse_file(f, prior_bpm=a.bpm_goi_y)
+    ok, why = beats.verdict(r)
+    out = {k: v for k, v in r.items() if k != "beats_ms"} | {"beats": len(r["beats_ms"]), "dung_duoc": ok, "ly_do": why,
+                                                             "first_ms": r["beats_ms"][:4]}
+    src = p.get("beats_source")
+    had = bool(p.get("beats_ms")) and not (isinstance(src, dict) and src.get("kind") == "auto")
+    if a.ghi:
+        if had and not a.thay:
+            print("dự án đã có phách (không phải phách máy dò): thêm --thay để thay", file=sys.stderr)
+            return 2
+        if not ok and not a.van_ghi:
+            print(f"phách máy dò chưa dùng được: {why} (thêm --van-ghi để vẫn ghi)", file=sys.stderr)
+            _print(out)
+            return 2
+        made = ("method", "bpm", "clarity", "repeat", "on_beat", "even", "prior_bpm")
+        op = {"op": "set_beats", "beats_ms": r["beats_ms"],
+              "source": {"kind": "auto", **{k: r[k] for k in made if r.get(k) is not None}}}
+        try:
+            p2, _ = st.edit(p["revision"], [op], label=f"phách máy dò {r['bpm']:g} BPM")
+        except (EditError, Conflict) as e:
+            print(f"không ghi được: {e}", file=sys.stderr)
+            return 2
+        out["revision"] = p2["revision"]
+    _print(out)
+    return 0 if ok else 1
+
+
+GATE_ARG = {"xem-thu": "xem_thu", "giao": "giao", "phat-hanh": "phat_hanh"}
+VERDICT_ARG = {"dung": "ok", "som": "early", "muon": "late", "chua-ro": "unclear"}
+
+
+def cmd_hang_nghe(a) -> int:
+    """The lines to listen to, in song order, with what to hear there and how far the review is"""
+    from .core import model
+    from .core.layout import load_template, template_dirs
+    from .core.review import VERDICTS, queue, summary
+    from .core.validate import check, listening_status
+    folder = Path(a.folder)
+    p = model.load(folder / "project.json")
+    tpl = load_template(p.get("template") or "moon-v1", template_dirs(folder))
+    q = queue(p, check(p, official=True, template=tpl))
+    names = {"waiting": "chờ nghe", "stale": "đã đổi, nghe lại", **VERDICTS}
+    rows = [{"cau": x["line_id"], "tu": x["from_ms"], "den": x["to_ms"], "trang_thai": names.get(x["state"], x["state"]),
+             "nguoi": x.get("by"), "can_nghe": [f"{r['where']}: {r['message']}" for r in x["reasons"]][:6],
+             "co_ban_cu": x["has_old"]}
+            for x in q if a.het or x["reasons"] or x["state"] in ("stale", "early", "late", "unclear")]
+    _print({"tom_tat": summary(q), "nguoi_nghe": listening_status(p)["text"], "cau": rows})
+    return 0
+
+
+def cmd_cau(a) -> int:
+    """One line: "Giữ bản cũ", a nudge, and a listener's verdict, in that order, as one save"""
+    from .core.edit import EditError
+    from .core.store import Conflict, ProjectStore
+    st = ProjectStore(Path(a.folder))
+    p = st.load()
+    ops = []
+    if a.giu_ban_cu:
+        ops.append({"op": "restore_line", "line_id": a.line})
+    if a.nhich:
+        ops.append({"op": "nudge_line", "line_id": a.line, "delta_ms": a.nhich})
+    if a.ket_qua:
+        if not a.nguoi:
+            print("cần --nguoi (tên người nghe)", file=sys.stderr)
+            return 2
+        ops.append({"op": "review_line", "line_id": a.line, "verdict": VERDICT_ARG[a.ket_qua], "by": a.nguoi,
+                    "note": a.ghi_chu or ""})
+    if not ops:
+        print("cần kết quả nghe (dung, som, muon, chua-ro), --nhich hoặc --giu-ban-cu", file=sys.stderr)
+        return 2
+    try:
+        p2, notes = st.edit(p["revision"], ops, label=f"câu {a.line}: " + ", ".join(o["op"] for o in ops))
+    except (EditError, Conflict) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    from .core.validate import listening_status
+    _print({"revision": p2["revision"], "notes": notes, "nguoi_nghe": listening_status(p2)["text"]})
+    return 0
+
+
+def cmd_cong(a) -> int:
+    from .core.edit import EditError
+    from .core.gates import GATES, evaluate
+    from .core.layout import load_template, template_dirs
+    from .core.store import Conflict, ProjectStore
+    st = ProjectStore(Path(a.folder))
+    p = st.load()
+    if a.nen_tang or a.kenh or a.lanh_tho:
+        rel = dict(p.get("release") or {})
+        for k, v in (("platform", a.nen_tang), ("channel", a.kenh), ("territories", a.lanh_tho)):
+            if v:
+                rel[k] = v
+        try:
+            p, _ = st.edit(p["revision"], [{"op": "set_meta", "release": rel}], label="nơi phát hành")
+        except (EditError, Conflict) as e:
+            print(str(e), file=sys.stderr)
+            return 2
+    tpl = load_template(p.get("template") or "moon-v1", template_dirs(st.folder))
+    ev = evaluate(st.folder, p, template=tpl)
+    _print({GATES[k]: {"dat": v["ok"], "chan": v["blockers"], "ghi_chu": v["notes"]} for k, v in ev["gates"].items()}
+           | {"nguoi_nghe": ev["listening"]["text"], "bang_quyen": ev["ledger"], "ma_bai": ev["song_id"],
+              "noi_phat_hanh": ev["target"], "mo_hinh": ev["models"], "luc": ev["at"]})
+    if a.can:
+        return 0 if ev["gates"][GATE_ARG[a.can]]["ok"] else 1
+    return 0
+
+
+def cmd_cong_doan(a) -> int:
+    from .core import model
+    from .core.timelog import row, to_csv
+    from .render.package import code_version
+    out = Path(a.ra)
+    if out.exists():
+        print(f"đã có {out}: không ghi đè", file=sys.stderr)
+        return 2
+    v = code_version()
+    rev = f"{v['app']}+{(v.get('commit') or '')[:10]}{'-sua' if v.get('dirty') else ''}"
+    rows = []
+    for i, x in enumerate(a.folders):
+        folder = Path(x)
+        p = model.load(folder / "project.json")
+        order = a.thu_tu if a.thu_tu is not None else ""
+        rows.append(row(folder, p, operator=a.nguoi, method=a.cach, order=str(order if len(a.folders) == 1 else i + 1),
+                        app_revision=rev))
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_bytes(to_csv(rows).encode("utf-8"))
+    tmp.replace(out)
+    _print({"file": str(out), "rows": rows})
     return 0
 
 
@@ -663,6 +820,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--mau")
     s.add_argument("--ra")
     s.add_argument("--nhap", action="store_true", help="bản nháp: không chặn vì cảnh báo của bản chính thức")
+    s.add_argument("--cong", choices=tuple(GATE_ARG), help="chỉ dựng khi qua cổng này (Xuất xem thử, Đủ điều kiện "
+                   "giao, Được phép phát hành)")
     s.set_defaults(fn=cmd_xuat)
     s = sub.add_parser("dong-bo")
     s.add_argument("folder")
@@ -757,6 +916,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("folder")
     s.add_argument("file")
     s.set_defaults(fn=cmd_nhan_de_xuat)
+    s = sub.add_parser("phach", help="dò phách của nhạc đệm (cho chấm báo vào); --ghi để giữ, vẫn phải nghe kiểm")
+    s.add_argument("folder")
+    s.add_argument("--bpm-goi-y", type=float, default=70.0, help="nhịp quanh đó được ưu tiên (bolero chậm: 70)")
+    s.add_argument("--ghi", action="store_true", help="ghi phách vào dự án (chấm báo vào tự đặt theo phách này)")
+    s.add_argument("--thay", action="store_true", help="thay phách đã có (từ tệp phách hoặc đặt tay)")
+    s.add_argument("--van-ghi", action="store_true", help="ghi cả khi máy thấy nhịp không rõ")
+    s.set_defaults(fn=cmd_phach)
     s = sub.add_parser("doi-soat", help="bảng ghi chú và bảng mốc từng bước (M1, máy, lai) của một bản, dạng CSV đối soát")
     s.add_argument("folder")
     s.add_argument("--ra", required=True, help="thư mục mới để ghi (ngoài git: có dữ liệu bài thật)")
@@ -791,6 +957,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--hat-mau", action="store_true", help="them: xuất cả hat_mau.mp4")
     s.add_argument("--mau", default=None, help="them: mẫu (mặc định: mẫu của dự án)")
     s.add_argument("--ra", default=None, help="them: thư mục đầu ra (mặc định: xuat/ của dự án)")
+    s.add_argument("--cong", choices=tuple(GATE_ARG), default=None,
+                   help="them: chỉ dựng khi qua cổng này (xét lại lúc việc chạy)")
     s.add_argument("--toi-da", type=int, default=None, help="chay: số việc tối đa lượt này")
     s.add_argument("--gio-toi-da", type=float, default=4.0, help="chay: giờ tối đa mỗi việc")
     s.set_defaults(fn=cmd_lo)
@@ -799,6 +967,33 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--giay", type=int, default=46)
     s.add_argument("--khong-tat", action="store_true", help="không thử tắt giữa chừng")
     s.set_defaults(fn=cmd_lo_thu)
+    s = sub.add_parser("hang-nghe", help="các câu cần nghe theo thứ tự bài, kèm trạng thái duyệt từng câu")
+    s.add_argument("folder")
+    s.add_argument("--het", action="store_true", help="cả câu không có mục cần nghe")
+    s.set_defaults(fn=cmd_hang_nghe)
+    s = sub.add_parser("cau", help="một câu: giữ bản cũ, nhích, ghi kết quả nghe (Đúng / sớm / muộn / chưa rõ)")
+    s.add_argument("folder")
+    s.add_argument("line", help="ID câu, ví dụ L03")
+    s.add_argument("ket_qua", nargs="?", choices=tuple(VERDICT_ARG), help="dung, som (chữ chạy sớm), muon, chua-ro")
+    s.add_argument("--nguoi")
+    s.add_argument("--ghi-chu")
+    s.add_argument("--nhich", type=int, help="nhích cả câu (ms): + muộn hơn khi chữ chạy sớm, - sớm hơn khi chữ chạy muộn")
+    s.add_argument("--giu-ban-cu", action="store_true", help="về mốc trước đề xuất của máy")
+    s.set_defaults(fn=cmd_cau)
+    s = sub.add_parser("cong", help="ba cổng: Xuất xem thử / Đủ điều kiện giao / Được phép phát hành")
+    s.add_argument("folder")
+    s.add_argument("--can", choices=tuple(GATE_ARG), help="mã thoát 1 khi chưa qua cổng này")
+    s.add_argument("--nen-tang", help="ghi nơi phát hành của bài: nền tảng (youtube)")
+    s.add_argument("--kenh", help="ghi nơi phát hành: kênh")
+    s.add_argument("--lanh-tho", help="ghi nơi phát hành: lãnh thổ, ví dụ VN hoặc VN;US")
+    s.set_defaults(fn=cmd_cong)
+    s = sub.add_parser("cong-doan", help="thời gian người làm từng công đoạn (cong_doan.csv)")
+    s.add_argument("folders", nargs="+")
+    s.add_argument("--ra", required=True, help="tệp CSV mới (không ghi đè)")
+    s.add_argument("--nguoi", help="mã người làm (mặc định: tên người nghe đã ghi)")
+    s.add_argument("--cach", help="cách làm (mặc định theo đề xuất đã nhận: M1, M1+duoi, lai:...)")
+    s.add_argument("--thu-tu", type=int, help="thứ tự giao bài")
+    s.set_defaults(fn=cmd_cong_doan)
     s = sub.add_parser("dong-goi", help="kiểm giấy phép rồi đóng gói app thành tệp zip")
     s.add_argument("folder")
     s.set_defaults(fn=cmd_dong_goi)

@@ -367,6 +367,8 @@ def derive_countins(p: dict, places: dict[str, LinePlace], s: dict, warnings: li
         return out
     have = {c["line_id"] for c in out} | {c.get("line_id") for c in stored if c.get("line_id")}
     beats = sorted(int(b) for b in p.get("beats_ms") or [])
+    src = p.get("beats_source")
+    guessed = isinstance(src, dict) and src.get("kind") == "auto"  # found by the machine (media.beats): listen
     prev_end = None
     for line in p["lines"]:
         first, last = _times(line)
@@ -380,6 +382,9 @@ def derive_countins(p: dict, places: dict[str, LinePlace], s: dict, warnings: li
             if ok:
                 out.append({"id": f"c-{line['id']}", "line_id": line["id"], "slot": places[line["id"]].slot,
                             "ticks_ms": ticks, "entry_ms": first, "auto": True})
+                if guessed:
+                    warnings.append({"where": line["id"], "start_ms": ticks[0],
+                                     "message": f"chấm báo vào theo phách máy dò ({src.get('bpm')} BPM): nghe kiểm"})
             else:
                 why = "chưa có phách đã kiểm" if not beats else "không đủ 3 phách hợp lệ trước tiếng đầu"
                 warnings.append({"where": line["id"], "start_ms": first,

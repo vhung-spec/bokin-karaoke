@@ -20,6 +20,7 @@ const S = {
   state: null, key: null, view: null, p: null, rev: null, sel: null, cursor: null, active: "backing", playing: false,
   loop: null, pxPerSec: 120, viewStart: 0, peaks: {}, pending: new Map(), queue: Promise.resolve(), inflight: 0,
   hold: null, drag: null, latency: Number(localStorage.getItem("bokin-latency") || 0), dir: null, release: null,
+  rv: { line: null, ab: "a", taps: [], replay: false }, lastAct: {},
 };
 
 // --- helpers -----------------------------------------------------------------------------------------------------
@@ -171,6 +172,8 @@ async function openProject(key, view) {
     view = r.data;
   }
   S.key = key; sessionStorage.setItem("bokin-open", key);
+  S.rv = { line: null, ab: "a", taps: [], replay: false };
+  activity("open");
   S.peaks = {}; S.sel = null; S.cursor = null; S.loop = null; S.pending.clear();
   $("home").hidden = true; $("editor").hidden = false;
   for (const role of SOURCES) {
@@ -204,7 +207,7 @@ function setView(v) {
   ic.className = "pill " + (v.errors ? "bad" : "ok");
   for (const n of v.notes || []) toast(n);
   if (document.activeElement !== $("tplSel")) $("tplSel").value = v.template;
-  drawLines(); drawToken(); drawIssues(); drawStatus();
+  drawLines(); drawToken(); drawIssues(); drawStatus(); drawReview();
 }
 
 function drawStatus() {
@@ -212,6 +215,108 @@ function drawStatus() {
   $("stTech").textContent = st.technical.text; $("stTech").className = st.technical.ok ? "ok" : "bad";
   const l = st.listening;
   $("stListen").textContent = l.text; $("stListen").className = l.state === "approved" ? "ok" : (l.state === "rejected" ? "bad" : "wait");
+  const ul = $("gates"); ul.replaceChildren();
+  const g = S.view.gates;
+  if (!g || g.error) { ul.append(el("li", { class: "muted", text: "Cổng giao: " + ((g && g.error) || "chưa tính được") })); return; }
+  for (const [k, v] of Object.entries(g.gates)) {
+    const sub = el("ul");
+    for (const b of v.blockers.slice(0, 4)) sub.append(el("li", { text: b }));
+    for (const n of v.notes.slice(0, 2)) sub.append(el("li", { text: n }));
+    ul.append(el("li", {}, el("b", { class: v.ok ? "ok" : "bad", text: (v.ok ? "✓ " : "✗ ") + g.names[k] }), sub));
+  }
+}
+
+// --- review by line (K7): the lines to hear, four choices, nudges, the old times, count-in taps -----------------------
+
+const RV_STATE = { waiting: "chờ nghe", stale: "đã đổi, nghe lại", ok: "Đúng", early: "Chữ chạy sớm", late: "Chữ chạy muộn", unclear: "Chưa rõ" };
+function rvItems() { return S.view.review || []; }
+function rvItem() { return rvItems().find((x) => x.line_id === S.rv.line) || null; }
+function rvNeeds(x) { return x.state !== "ok" && (x.reasons.length > 0 || ["stale", "early", "late", "unclear"].includes(x.state)); }
+function rvNext(after) {
+  const items = rvItems(); const i = items.findIndex((x) => x.line_id === after);
+  const later = items.slice(i + 1).find(rvNeeds) || items.slice(0, Math.max(0, i)).find(rvNeeds);
+  return later ? later.line_id : null;
+}
+function drawReview() {
+  const sm = S.view.review_summary; if (!sm) return;
+  $("rvSummary").textContent = sm.left ? "Còn " + sm.left + "/" + sm.to_hear + " câu cần nghe" + (sm.open_verdicts ? " (" + sm.open_verdicts + " câu đánh dấu chưa đạt)" : "")
+    : (sm.to_hear ? "Đã nghe hết " + sm.to_hear + " câu cần nghe" : "Không có câu nào cần nghe thêm");
+  if (!rvItem()) S.rv.line = sm.first_left || (rvItems()[0] && rvItems()[0].line_id) || null;
+  const x = rvItem(); $("rvBox").hidden = !x; if (!x) return;
+  $("rvId").textContent = x.line_id + " · " + x.text;
+  $("rvState").textContent = RV_STATE[x.state] || x.state;
+  $("rvState").className = "pill " + (x.state === "ok" ? "ok" : (["early", "late", "unclear"].includes(x.state) ? "bad" : "busy"));
+  $("rvTime").textContent = x.from_ms === null ? "chưa có mốc" : fmt(x.from_ms) + " – " + fmt(x.to_ms) + (x.by ? " · " + x.by : "");
+  const ul = $("rvReasons"); ul.replaceChildren();
+  for (const r of x.reasons.slice(0, 6)) ul.append(el("li", { text: r.where + ": " + r.message }));
+  const line = S.p.lines.find((l) => l.id === x.line_id);
+  const strip = $("rvStrip"); strip.replaceChildren();
+  if (line) for (const t of line.tokens) strip.append(el("span", { "data-id": t.id, class: t.before_ai ? "old" : "", text: t.text }));
+  $("rvAB").hidden = !x.has_old; $("rvKeep").hidden = !x.has_old;
+  if (!x.has_old) S.rv.ab = "a";
+  $("rvA").className = S.rv.ab === "a" ? "on" : ""; $("rvB").className = S.rv.ab === "b" ? "on" : "";
+  const needsDots = x.reasons.some((r) => r.message.includes("chấm báo vào"));
+  $("rvTap").hidden = !needsDots;
+  $("rvTap").textContent = S.rv.taps.length ? "Gõ chấm báo vào (" + S.rv.taps.length + "/3)" : "Gõ chấm báo vào";
+  if (S.rv.replay) { S.rv.replay = false; rvPlay(); }
+}
+function rvTimes(t) {  // the times the strip lights by: now, or before the machine's proposal ("bản cũ")
+  if (S.rv.ab === "b" && t.before_ai) return { start_ms: t.before_ai.start_ms, end_ms: t.before_ai.end_ms };
+  return times(t);
+}
+function rvLight(now) {
+  const x = rvItem(); if (!x || $("rvBox").hidden) return;
+  const line = S.p.lines.find((l) => l.id === x.line_id); if (!line) return;
+  for (const span of $("rvStrip").children) {
+    const t = line.tokens.find((k) => k.id === span.dataset.id); if (!t) continue;
+    const tm = rvTimes(t); const lit = tm.start_ms !== null && now >= tm.start_ms;
+    if (span.classList.contains("lit") !== lit) span.classList.toggle("lit", lit);
+  }
+}
+function rvPlay() {
+  const x = rvItem(); if (!x || x.from_ms === null) { toast("câu chưa có mốc", true); return; }
+  const line = S.p.lines.find((l) => l.id === x.line_id);
+  let a = x.from_ms, b = x.to_ms;
+  if (S.rv.ab === "b" && line) for (const t of line.tokens) { const tm = rvTimes(t); if (tm.start_ms !== null) { a = Math.min(a, tm.start_ms); b = Math.max(b, tm.end_ms ?? tm.start_ms); } }
+  if (!S.view.media.mix && !S.view.media.vocal_guide) toast("dự án chưa có bản có giọng: đang nghe nhạc đệm", false);
+  else if (S.active === "backing") switchSource(S.view.media.mix ? "mix" : "vocal_guide");
+  S.rv.taps = [];
+  seekTo(Math.max(0, a - 1800)); S.stopAt = b + 900; play();
+}
+function rvVerdict(v) {
+  const x = rvItem(); if (!x) return;
+  const by = $("lsName").value.trim();
+  if (!by) { toast("ghi tên người nghe (ô Tên người nghe)", true); $("lsName").focus(); return; }
+  localStorage.setItem("bokin-listener", by);
+  const note = $("lsNote").value.trim();
+  send([{ op: "review_line", line_id: x.line_id, verdict: v, by, note, hash: x.hash }], x.line_id + ": " + RV_STATE[v]).then((ok) => {
+    if (ok && v === "ok") { const n = rvNext(x.line_id); if (n) { S.rv.line = n; S.rv.ab = "a"; drawReview(); } }
+  });
+  $("lsNote").value = "";
+}
+function rvNudge(d) {
+  const x = rvItem(); if (!x) return;
+  send([{ op: "nudge_line", line_id: x.line_id, delta_ms: d }], x.line_id + ": nhích " + (d > 0 ? "+" : "") + d + " ms").then((ok) => {
+    if (ok) { S.rv.ab = "a"; rvPlay(); }
+  });
+}
+function rvKeep() {
+  const x = rvItem(); if (!x) return;
+  send([{ op: "restore_line", line_id: x.line_id }], x.line_id + ": giữ bản cũ").then((ok) => { if (ok) { S.rv.ab = "a"; rvPlay(); } });
+}
+function rvTap() {  // three taps on the beats before the line comes in, while it plays: a hand-placed count-in
+  const x = rvItem(); if (!x) return;
+  if (!S.playing) { toast("bấm Nghe câu rồi gõ 3 phách trước chỗ vào hát", true); return; }
+  S.rv.taps.push(tapAt());
+  if (S.rv.taps.length < 3) { $("rvTap").textContent = "Gõ chấm báo vào (" + S.rv.taps.length + "/3)"; return; }
+  const ticks = S.rv.taps.slice(0, 3); S.rv.taps = [];
+  send([{ op: "set_countin", line_id: x.line_id, ticks_ms: ticks }], x.line_id + ": chấm báo vào gõ tay").then((ok) => { if (ok) rvPlay(); });
+}
+function activity(event, extra) {  // what happens between saves, for the time per stage (cong-doan); never in the way
+  const now = Date.now();
+  if (event === "here" && now - (S.lastAct.here || 0) < 60000) return;
+  S.lastAct[event] = now;
+  if (S.key) api("/api/activity", { key: S.key, event, ...(extra || {}) }).catch(() => {});
 }
 function listen(ok) {
   const by = $("lsName").value.trim();
@@ -277,6 +382,7 @@ function drawLines() {
 
 function select(id, seek) {
   S.sel = id; S.cursor = id;
+  const ln = lineOf(id); if (ln && ln.id !== S.rv.line) { S.rv.line = ln.id; S.rv.ab = "a"; S.rv.taps = []; if (S.view) drawReview(); }
   const t = tokenById(id);
   if (seek && t && times(t).start_ms !== null && !S.playing) seekTo(Math.max(0, times(t).start_ms - 800));
   drawLines(); drawToken();
@@ -329,9 +435,13 @@ function seekTo(ms) {
 function play() {
   const a = audio(); if (!a.src) { toast("chưa có tệp tiếng cho nguồn này", true); return; }
   a.playbackRate = Number($("rate").value);
-  a.play().then(() => { S.playing = true; $("play").textContent = "❚❚"; }).catch((e) => toast("không phát được: " + e.message, true));
+  a.play().then(() => { S.playing = true; $("play").textContent = "❚❚"; activity("play", { role: S.active, ms: nowMs() }); }).catch((e) => toast("không phát được: " + e.message, true));
 }
-function pause() { for (const role of SOURCES) $("a_" + role).pause(); S.playing = false; $("play").textContent = "▶"; S.stopAt = null; }
+function pause() {
+  const was = S.playing;
+  for (const role of SOURCES) $("a_" + role).pause(); S.playing = false; $("play").textContent = "▶"; S.stopAt = null;
+  if (was) activity("pause", { ms: nowMs() });
+}
 function stopAll() { pause(); }
 function switchSource(role) {
   if (!S.view.media[role]) return;
@@ -599,6 +709,7 @@ function tick() {
       if (audio().ended) pause();
     }
     $("clock").textContent = fmt(now);
+    rvLight(now);
     // syllable being sung now
     const cur = allTokens().find((t) => { const tm = times(t); return tm.start_ms !== null && tm.start_ms <= now && now < (tm.end_ms ?? tm.start_ms + 300); });
     const id = cur ? cur.id : null;
@@ -636,6 +747,15 @@ window.addEventListener("keydown", (ev) => {
   else if (k === "k") ev.shiftKey ? lockLine() : toggleLock();
   else if (k === "a") anchor(ev.shiftKey);
   else if (k === "p") listenToken();
+  else if (k === "g") rvPlay();
+  else if (k === "j") { const n = rvNext(S.rv.line); if (n) { S.rv.line = n; S.rv.ab = "a"; drawReview(); rvPlay(); } }
+  else if (k === "d") rvVerdict("ok");
+  else if (k === "s") rvVerdict("early");
+  else if (k === "m") rvVerdict("late");
+  else if (k === "r") rvVerdict("unclear");
+  else if (k === "c") rvTap();
+  else if (ev.key === "." || ev.key === ">") rvNudge(ev.shiftKey ? 50 : 20);
+  else if (ev.key === "," || ev.key === "<") rvNudge(ev.shiftKey ? -50 : -20);
   else if (k === "escape") { S.loop = null; $("mode").textContent = ""; }
   else if (["1", "2", "3"].includes(k)) switchSource(SOURCES[Number(k) - 1]);
 });
@@ -676,6 +796,16 @@ function bind() {
   $("bAnchor").onclick = () => anchor(false); $("bAnchorEnd").onclick = () => anchor(true);
   $("lsName").value = localStorage.getItem("bokin-listener") || "";
   $("lsOk").onclick = () => listen(true); $("lsNo").onclick = () => listen(false);
+  $("rvNext").onclick = () => { const n = rvNext(S.rv.line); if (n) { S.rv.line = n; S.rv.ab = "a"; drawReview(); } else toast("không còn câu nào cần nghe"); };
+  $("rvPlay").onclick = rvPlay;
+  $("rvOk").onclick = () => rvVerdict("ok"); $("rvEarly").onclick = () => rvVerdict("early");
+  $("rvLate").onclick = () => rvVerdict("late"); $("rvUnclear").onclick = () => rvVerdict("unclear");
+  for (const b of $("rvNudge").querySelectorAll("button[data-d]")) b.onclick = () => rvNudge(Number(b.dataset.d));
+  $("rvKeep").onclick = rvKeep; $("rvTap").onclick = rvTap;
+  $("rvA").onclick = () => { S.rv.ab = "a"; drawReview(); }; $("rvB").onclick = () => { S.rv.ab = "b"; drawReview(); };
+  $("previewVideo").addEventListener("play", () => activity("watch")); $("previewVideo").addEventListener("pause", () => activity("watch_end"));
+  document.addEventListener("visibilitychange", () => activity(document.hidden ? "away" : "here"));
+  for (const ev of ["keydown", "pointerdown"]) window.addEventListener(ev, () => { if (S.key && !$("editor").hidden) activity("here"); }, { passive: true });
   $("tplSel").onchange = () => send([{ op: "set_meta", template: $("tplSel").value }], "đổi mẫu " + $("tplSel").value);
   $("exportBtn").onclick = () => { $("expResult").replaceChildren(); $("expLog").replaceChildren(); $("expProgress").hidden = true; $("expTemplate").value = S.view.template; $("expState").textContent = S.view.errors ? S.view.errors + " lỗi chặn: sửa trước khi xuất bản chính thức." : (S.view.warnings ? S.view.warnings + " mục cần nghe chưa xử lý: vẫn xuất được, danh sách ghi trong qc.json." : "Không còn mục cần nghe."); $("exportDlg").showModal(); };
   $("expClose").onclick = () => $("exportDlg").close();
@@ -715,7 +845,7 @@ async function previewHere(from, to) {
 async function exportNow() {
   await S.queue;
   $("expResult").replaceChildren(); $("expLog").replaceChildren(); $("expProgress").hidden = false; $("expGo").disabled = true;
-  const r = await api("/api/export", { key: S.key, with_guide: $("expGuide").checked, template: $("expTemplate").value, official: !$("expDraft").checked });
+  const r = await api("/api/export", { key: S.key, with_guide: $("expGuide").checked, template: $("expTemplate").value, official: !$("expDraft").checked, gate: $("expGate").value || null });
   if (!r.ok) { $("expResult").textContent = r.data.error; $("expGo").disabled = false; return; }
   S.exportJob = r.data.job;
   let seen = 0;

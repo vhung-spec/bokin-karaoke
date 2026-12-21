@@ -17,10 +17,12 @@ const { chromium } = require("playwright");
     await pg.waitForSelector("#dirs li");
     await pg.click('#dirs li:has-text("nhac")');
     await pg.waitForSelector('#files tbody tr:has-text("loi.txt")');
+    await pg.waitForFunction(() => document.getElementById("curDir").textContent.includes("nhac"));
     for (const row of await pg.locator("#files tbody tr").all()) {
       const name = (await row.locator("td").first().textContent()).trim();
       await row.locator("select").selectOption(name === "dem.wav" ? "backing" : name === "loi.txt" ? "lyrics" : "");
     }
+    out.chosen = await pg.evaluate(() => Object.keys(chosenFiles()).sort().join(","));
     await pg.fill("#newTitle", "Bài bấm tay");
     await pg.click("#create");
     await pg.waitForSelector("#lines .chip", { timeout: 30000 });
@@ -95,6 +97,25 @@ const { chromium } = require("playwright");
     const after = p.project.lines.flatMap((l) => l.tokens);
     out.anchorDeltas = after.map((t, i) => t.start_ms - before[i].start_ms);
     out.staleText = await pg.textContent("#stListen");
+    // the line card goes straight to the one line that changed: nudge it +20 ms, then "Đúng" approves the song again
+    await pg.waitForFunction(() => !document.getElementById("rvBox").hidden);
+    out.rvSummary = await pg.textContent("#rvSummary");
+    out.rvBefore = await pg.evaluate(() => S.view.review_summary);
+    out.rvLine = await pg.evaluate(() => S.rv.line);
+    out.changedLine = p.project.lines.find((l) => l.tokens.some((t) => t.id === after[k].id)).id;
+    const r0 = p.project.revision;
+    await pg.click('#rvNudge button[data-d="20"]');
+    await pg.waitForFunction((r) => S.rev > r && !S.inflight, r0);
+    await pg.keyboard.press("Space").catch(() => {});
+    p = await project();
+    let j = 0;
+    out.nudgeDeltas = Object.fromEntries(p.project.lines.map((l) => [l.id, l.tokens.map((t) => t.start_ms - after[j++].start_ms)]));
+    await pg.click("#rvOk");
+    await pg.waitForFunction(() => S.view.status.listening.state === "approved" && !S.inflight);
+    out.reheardText = await pg.textContent("#stListen");
+    out.rvAfter = await pg.evaluate(() => S.view.review_summary);
+    out.rvStates = await pg.evaluate(() => Object.fromEntries(S.view.review.map((x) => [x.line_id, x.state])));
+    out.gates = await pg.locator("#gates > li").allTextContents();
     // reopen: same times
     await pg.reload();
     await pg.waitForSelector("#lines .chip");
@@ -102,6 +123,7 @@ const { chromium } = require("playwright");
     out.sameAfterReload = JSON.stringify(again.project.lines) === JSON.stringify(p.project.lines);
   } catch (e) {
     out.errors.push("test: " + e.message);
+    out.toast = await pg.textContent("#toast").catch(() => "");
     await pg.screenshot({ path: process.env.SHOT || "/tmp/bokin-editor-fail.png" }).catch(() => {});
   }
   console.log(JSON.stringify(out));

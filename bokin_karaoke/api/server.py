@@ -25,12 +25,16 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 from .. import __version__
 from ..core import model
-from ..core.edit import EditError
+from ..core.edit import EditError, apply_ops
+from ..core.gates import evaluate as evaluate_gates
 from ..core.layout import derive, list_templates, load_template, template_dirs
+from ..core.review import queue as review_queue
+from ..core.review import summary as review_summary
 from ..core.store import Conflict, ProjectStore
 from ..core.validate import check, listening_status, riskiest, status
 
 WEB = Path(__file__).resolve().parents[1] / "web"
+ACTIVITY = ("open", "play", "pause", "watch", "watch_end", "here", "away", "close")
 SKIP_DIRS = {"xuat", "xem-thu", "history", ".cache", ".venv", "node_modules", "__pycache__", ".git"}
 MEDIA_ROLES = ("backing", "vocal_guide", "mix", "background", "logo")
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -52,19 +56,27 @@ class Jobs:
         self.lock = threading.Lock()
         self.run_lock = threading.Lock()
 
-    def start(self, kind: str, key: str, fn, **info) -> str:
+    def start(self, kind: str, key: str, fn, store: ProjectStore | None = None, **info) -> str:
+        """store: the project's store, to log when the job waited, ran and ended (core.timelog)"""
         jid = uuid.uuid4().hex[:12]
         job = {"id": jid, "kind": kind, "key": key, "state": "queued", "progress": 0.0, "log": [], "result": None,
                "error": None, "created": time.time(), "stop": False, **info}
         with self.lock:
             self.items[jid] = job
 
+        def note(event: str, **x):
+            if store is not None:
+                store.activity(event, kind=kind, job=jid, **x)
+
         def work():
+            note("job_queued")
             with self.run_lock:
                 if job["stop"]:
                     job["state"] = "cancelled"
+                    note("job_end", state="cancelled")
                     return
                 job["state"] = "running"
+                note("job_start")
                 try:
                     job["result"] = fn(job)
                     job["state"] = "done"
@@ -76,6 +88,7 @@ class Jobs:
                     if qc:
                         job["qc"] = {k: qc.get(k) for k in ("ok", "errors", "warnings", "riskiest", "issues")}
                     job["log"].append(traceback.format_exc(limit=3)[-1500:])
+                note("job_end", state=job["state"])
         threading.Thread(target=work, daemon=True).start()
         return jid
 
@@ -207,11 +220,17 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
             if a:
                 media[role] = {"name": a.get("name"), "kind": a.get("kind"), "duration_ms": a.get("duration_ms"),
                                "sha256": (a.get("sha256") or "")[:12]}
+        q = review_queue(p, issues)
+        try:
+            gates = evaluate_gates(st.folder, p, template=tpl)
+        except Exception as e:  # noqa: BLE001 - the page still opens; the gates say why they could not be read
+            gates = {"error": str(e)}
         return {"key": key, "project": p, "layout": lay.as_dict(), "issues": [i.as_dict() for i in issues],
                 "riskiest": riskiest(issues), "errors": sum(1 for i in issues if i.level == "error"),
                 "warnings": sum(1 for i in issues if i.level == "warning"), "stack": st.stack_info(), "media": media,
                 "notes": notes or [], "template": tpl["id"], "status": status(p, issues),
-                "templates": list_templates(template_dirs(st.folder))}
+                "templates": list_templates(template_dirs(st.folder)), "review": q, "review_summary": review_summary(q),
+                "gates": gates}
 
     def body_key(body: dict) -> str:
         k = body.get("key")
@@ -340,6 +359,24 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
             return JSONResponse({"error": str(e)}, 422)
         return view(key, p, st, notes)
 
+    @app.post("/api/activity")
+    def activity(body: dict):
+        """What the person does between saves (core.timelog): play and pause, watching a preview, the page out of sight"""
+        key = body_key(body)
+        st = store_of(key)
+        ev = body.get("event")
+        if ev not in ACTIVITY:
+            raise HTTPException(400, "việc không rõ")
+        info = {}
+        for k in ("role", "line_id"):
+            v = body.get(k)
+            if isinstance(v, str) and len(v) <= 40:
+                info[k] = v
+        if isinstance(body.get("ms"), int):
+            info["ms"] = body["ms"]
+        st.activity(ev, **info)
+        return {"ok": True}
+
     @app.post("/api/undo")
     def undo(body: dict):
         return _jump(body, "undo")
@@ -467,13 +504,22 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
         if audio not in ("backing", "mix", "vocal_guide"):
             raise HTTPException(400, "nguồn tiếng không rõ")
 
+        other, tag = None, ""
+        if body.get("old_line"):  # "bản cũ" of a line (before the machine's proposal), for an A/B comparison
+            other = copy.deepcopy(st.load())
+            try:
+                apply_ops(other, [{"op": "restore_line", "line_id": str(body["old_line"])}])
+            except EditError as e:
+                return JSONResponse({"error": str(e)}, 422)
+            tag = "ban-cu"
+
         def run(job):
             r = preview(st.folder, a, b, template_name=tpl, on_progress=lambda f: job.update(progress=f),
-                        should_stop=lambda: job["stop"], audio=audio)
+                        should_stop=lambda: job["stop"], audio=audio, project=other, tag=tag)
             return {**{k: r[k] for k in ("name", "revision", "timing_revision", "start_ms", "end_ms", "seconds", "audio")},
                     "url": f"/files/xem-thu/{r['name']}", "checks_ok": r["checks"]["ok"],
                     "problems": r["checks"]["problems"]}
-        return {"job": jobs.start("preview", key, run, start_ms=a, end_ms=b)}
+        return {"job": jobs.start("preview", key, run, store=st, start_ms=a, end_ms=b)}
 
     @app.post("/api/align")
     def align_(body: dict):
@@ -498,7 +544,7 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
                 _, notes = arun.apply(st.folder, Path(info["file"]))
             return {"proposed": info.get("proposed"), "missing": len(info.get("missing") or {}), "notes": notes[:8],
                     "seconds": info.get("wall_seconds") or info.get("seconds")}
-        return {"job": jobs.start("align", key, run)}
+        return {"job": jobs.start("align", key, run, store=st)}
 
     @app.post("/api/export")
     def export_(body: dict):
@@ -508,13 +554,14 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
 
         def run(job):
             r = export(st.folder, with_guide=bool(body.get("with_guide")), template_name=body.get("template"),
-                       official=bool(body.get("official", True)), on_progress=lambda f: job.update(progress=f),
+                       official=bool(body.get("official", True)), gate=body.get("gate") or None,
+                       on_progress=lambda f: job.update(progress=f),
                        should_stop=lambda: job["stop"], log=lambda s: job["log"].append(s))
             folder = Path(r["folder"])
             outs = {n: f"/files/xuat/{folder.name}~{n}" for n in r["manifest"]["outputs"] if n.endswith(".mp4")}
             return {"folder": str(folder), "name": folder.name, "qc": r["qc"], "seconds": r["manifest"]["seconds"],
                     "outputs": outs}
-        return {"job": jobs.start("export", key, run)}
+        return {"job": jobs.start("export", key, run, store=st)}
 
     @app.get("/api/jobs/{jid}")
     def job(jid: str):

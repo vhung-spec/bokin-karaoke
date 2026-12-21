@@ -1,0 +1,3 @@
+# Files checked byte for byte (the starter kit by its SHA256SUMS, its .ass output exactly): no line-ending conversion
+# on checkout, on Windows too.
+tests/fixtures/** -text

@@ -172,7 +172,7 @@ class Batch:
     # -- changing
 
     def add(self, project: Path, *, with_guide: bool = False, template: str | None = None,
-            out_root: Path | None = None) -> dict:
+            out_root: Path | None = None, gate: str | None = None) -> dict:
         from ..core import model
         from ..core.layout import load_template, template_dirs
         from ..core.validate import check
@@ -182,7 +182,12 @@ class Batch:
             p = model.load(project / "project.json")
         except (OSError, ValueError, model.ProjectError) as e:
             raise BatchError(f"{project}: không đọc được dự án ({e})") from None
+        from ..core.gates import GATES
+        if gate is not None and gate not in GATES:
+            raise BatchError(f"cổng không rõ {gate!r} (có: {', '.join(GATES)})")
         options = {"with_guide": bool(with_guide), "template": template, "out_root": str(out_root) if out_root else None}
+        if gate:
+            options["gate"] = gate  # checked again when the job runs (core.gates): a right can end while it waits
         same = json.dumps(options, sort_keys=True)
         with self.db() as c:
             for r in c.execute("SELECT id, options FROM jobs WHERE project_id=? AND state IN ('queued','running')",
@@ -199,6 +204,10 @@ class Batch:
             tpl = load_template(template or p.get("template") or "moon-v1", template_dirs(project))
             errs = [i for i in check(p, official=True, template=tpl) if i.level == "error"]
             warn = [f"{i.where}: {i.message}" for i in errs[:3]]
+            if gate:
+                from ..core.gates import evaluate
+                g = evaluate(project, p, template=tpl)["gates"][gate]
+                warn += [f"chưa qua cổng {GATES[gate]}: {b}" for b in g["blockers"][:4]]
             for role in ("backing",) + (("mix",) if with_guide else ()):
                 try:
                     if verify(p, role, project) is None:
@@ -387,7 +396,7 @@ def run_job(folder: Path, job_id: int, attempt: int) -> int:
                                       "không dựng")
                 r = export(Path(j["project"]), out_root=Path(o["out_root"]) if o.get("out_root") else None,
                            job_id=f"{time.strftime('%Y%m%d-%H%M%S')}-lo{job_id}", with_guide=o.get("with_guide", False),
-                           template_name=o.get("template"), should_stop=should_stop, log=log)
+                           template_name=o.get("template"), should_stop=should_stop, log=log, gate=o.get("gate"))
             except ExportError as e:
                 log(f"lỗi: {e}")
                 state = "cancelled" if should_stop() else "failed"
@@ -413,6 +422,7 @@ def _print(x) -> None:
 
 
 def cli(a) -> int:
+    from ..cli import GATE_ARG
     args = list(a.args or [])
     if not args:
         print("cần thư mục lô: lo <lệnh> <thư mục lô> ...", file=sys.stderr)
@@ -428,7 +438,8 @@ def cli(a) -> int:
             out = []
             for x in rest:
                 try:
-                    out.append(b.add(Path(x), with_guide=a.hat_mau, template=a.mau, out_root=Path(a.ra) if a.ra else None))
+                    out.append(b.add(Path(x), with_guide=a.hat_mau, template=a.mau, out_root=Path(a.ra) if a.ra else None,
+                                     gate=GATE_ARG.get(a.cong) if getattr(a, "cong", None) else None))
                 except BatchError as e:
                     out.append({"project": x, "error": str(e)})
             _print(out)

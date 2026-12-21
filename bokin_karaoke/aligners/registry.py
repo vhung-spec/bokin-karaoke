@@ -34,14 +34,31 @@ KNOWN = {
         "needs": [["config.json"], ["vocab.json"], ["preprocessor_config.json"],
                   ["model.safetensors", "pytorch_model.bin"]],
         "optional": ["tokenizer_config.json", "special_tokens_map.json"],
-        "ram": "khoảng 0,5-1 GB khi chạy trên CPU", "python": ["transformers", "torch (CPU)"]},
+        "ram": "khoảng 0,5-1 GB khi chạy trên CPU", "python": ["transformers", "torch (CPU)"],
+        # the K6 review (21/12/2026): the card says Apache-2.0, but the 100 h of labelled training data could not be
+        # traced; the VLSP 2020 ASR-T1 data agreement allows research only. Proposals stay suggestions a person accepts;
+        # a release with its marks waits for the person responsible (an approved ledger row, asset_role model:<name>).
+        "commercial": "commercial_review_pending",
+        "commercial_note": "chưa xác minh được nguồn và điều khoản dữ liệu huấn luyện (100 giờ có nhãn)"},
 }
+NO_MODEL = {"duoi": "không dùng mô hình (năng lượng giọng)"}
 
 # Never, whatever folder they are found in (non-commercial weights)
 FORBIDDEN = {
     "nguyenvulebinh/lyric-alignment": "trọng số CC BY-NC 4.0: không dùng thương mại",
     "nguyenvulebinh/wav2vec2-base-vi-vlsp2020": "CC BY-NC 4.0 (đường mặc định của WhisperX cho tiếng Việt): không dùng",
 }
+
+
+def commercial_state(name: str) -> tuple[str, str]:
+    """("ok" | "commercial_review_pending" | "unknown", why) for proposals made by `name` in a release"""
+    if name in NO_MODEL:
+        return "ok", NO_MODEL[name]
+    info = KNOWN.get(name)
+    if info is None:
+        return "unknown", "mô hình không có trong danh sách đã kiểm giấy phép, hoặc mốc máy đề xuất chưa ghi mô hình"
+    state = info.get("commercial", "ok")
+    return state, info.get("commercial_note", info["licence"])
 
 
 class ModelError(Exception):
@@ -130,7 +147,7 @@ def listing(root: Path | None = None) -> list[dict]:
     out = []
     for name, info in KNOWN.items():
         row = {"name": name, "method": info["method"], "licence": info["licence"], "ram": info["ram"],
-               "python": info["python"], "folder": str(root / name)}
+               "python": info["python"], "folder": str(root / name), "commercial": commercial_state(name)[0]}
         try:
             man = verify(root / name)
             row.update(state="sẵn sàng", checked_by=man.get("checked_by"), revision=man.get("revision"))

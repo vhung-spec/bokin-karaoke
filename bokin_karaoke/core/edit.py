@@ -6,6 +6,7 @@ never pushes a token through a locked neighbour.
 from __future__ import annotations
 
 from .ass import cs
+from .model import SOURCES as SOURCES_OK
 from .model import line_index, token_index, unique_id, used_ids
 from .seqalign import align
 from .text import TextError, nfc, review_reasons, safe_text, tokenize
@@ -17,7 +18,7 @@ class EditError(ValueError):
 
 TIME_OPS = {"set_token", "shift", "stretch", "split_token", "merge_tokens", "split_line", "merge_lines", "edit_line_text",
             "set_countin", "set_beats", "fill_ends", "set_line", "apply_proposal", "delete_line", "insert_line", "lock",
-            "anchor_section"}
+            "anchor_section", "nudge_line", "restore_line"}
 
 
 def _ms(v, what: str, duration: int | None, allow_none: bool = True):
@@ -406,7 +407,15 @@ def op_set_beats(p: dict, op: dict):
     if not isinstance(beats, list) or any(type(x) is not int for x in beats):
         raise EditError("phách phải là danh sách mili giây")
     p["beats_ms"] = sorted(set(beats))
-    p["beats_source"] = op.get("source", "manual")
+    src = op.get("source", "manual")
+    if isinstance(src, dict):  # the machine's guess: what made it and how sure it was (media.beats)
+        keep = ("kind", "method", "bpm", "clarity", "repeat", "on_beat", "even", "prior_bpm", "file")
+        src = {k: src[k] for k in keep if k in src and isinstance(src[k], (str, int, float))}
+        if not isinstance(src.get("kind"), str):
+            raise EditError("nguồn phách cần 'kind'")
+    elif not isinstance(src, str):
+        raise EditError("nguồn phách không hợp lệ")
+    p["beats_source"] = src
 
 
 def op_set_meta(p: dict, op: dict):
@@ -423,6 +432,30 @@ def op_set_meta(p: dict, op: dict):
         p["template"] = str(op["template"])
     if "countins_auto" in op:
         p["countins_auto"] = bool(op["countins_auto"])
+    if "release" in op:  # where it may go (core.gates checks the rights ledger against it): platform, channel, territories
+        r = op["release"] or {}
+        if not isinstance(r, dict):
+            raise EditError("nơi phát hành không hợp lệ")
+        out = {}
+        for k in ("platform", "channel"):
+            v = nfc(str(r.get(k) or "")).strip()
+            if len(v) > 120:
+                raise EditError(f"{k} quá dài")
+            if v:
+                try:
+                    safe_text(v, k)
+                except TextError as e:
+                    raise EditError(str(e)) from None
+                out[k] = v
+        terr = r.get("territories") or []
+        if isinstance(terr, str):
+            terr = [x for x in terr.replace(",", ";").split(";")]
+        terr = [str(x).strip().upper() for x in terr if str(x).strip()]
+        if any(not x.replace("-", "").isalnum() or len(x) > 20 for x in terr):
+            raise EditError("lãnh thổ ghi mã kiểu VN, US")
+        if terr:
+            out["territories"] = terr
+        p["release"] = out
     if "settings" in op:
         for k, v in op["settings"].items():
             if k == "background_fit":
@@ -477,17 +510,38 @@ def op_apply_proposal(p: dict, op: dict):
         if a is None or b is None or b <= a:
             skipped.append(f"{tid}: đề xuất thiếu mốc")
             continue
+        if not isinstance(t.get("before_ai"), dict):  # the times before any machine proposal: "Giữ bản cũ" goes back
+            t["before_ai"] = {"start_ms": t.get("start_ms"), "end_ms": t.get("end_ms"), "source": t.get("source"),
+                              "reasons": list(t.get("review_reasons", []))}
         t["start_ms"], t["end_ms"], t["source"] = a, b, "ai"
         t["confidence"] = prop.get("confidence")
         # the tentative times are gone, and their reason with them ("mốc tạm" is importers.timing.TEMP_REASON)
         kept = [r for r in t.get("review_reasons", []) if not r.startswith("mốc tạm")]
         t["review_reasons"] = kept + list(prop.get("reasons", []))
         applied += 1
+    if applied:  # which model's marks are in the project (core.gates: a release waits on a model still under review)
+        from .model import now_iso
+        p.setdefault("proposals_applied", []).append({"model": str(op.get("model") or "không rõ")[:80],
+                                                      "file": str(op.get("file") or "")[:200], "applied": applied,
+                                                      "at": now_iso()})
     return [f"nhận {applied} đề xuất, bỏ {len(skipped)}"] + skipped[:20]
 
 
 def op_listen(p: dict, op: dict):
     """A listener's verdict on the current timing (not a timing change): who, ok or not, a note"""
+    by, note = _person(op)
+    from .model import now_iso
+    from .review import hashes
+    rec = {"ok": bool(op.get("ok")), "by": by, "note": note, "at": now_iso(), "revision": int(p.get("revision", 0)) + 1,
+           "timing_revision": p.get("timing_revision"),
+           "backing_sha256": (p.get("assets", {}).get("backing") or {}).get("sha256"),
+           "line_hashes": hashes(p)}  # an edit later reopens only the lines it changed (core.review)
+    p["listening"] = rec
+    p.setdefault("listening_log", []).append(rec)
+    return ["đã ghi: " + ("đạt" if rec["ok"] else "chưa đạt") + " (" + by + ")"]
+
+
+def _person(op: dict) -> tuple[str, str]:
     by = nfc(str(op.get("by") or "")).strip()
     note = nfc(str(op.get("note") or "")).strip()
     if not by:
@@ -500,13 +554,118 @@ def op_listen(p: dict, op: dict):
                 safe_text(v, what)
             except TextError as e:
                 raise EditError(str(e)) from None
+    return by, note
+
+
+def _line_of(p: dict, op: dict) -> dict:
+    lid = op.get("line_id")
+    line = line_index(p).get(lid) if isinstance(lid, str) else None
+    if line is None:
+        raise EditError(f"không có dòng {lid!r}")
+    return line
+
+
+def op_review_line(p: dict, op: dict):
+    """A listener's verdict on one line as it is now (not a timing change): Đúng / Chữ chạy sớm / Chữ chạy muộn / Chưa
+    rõ. With "hash", refused when the line changed since the listener heard it."""
     from .model import now_iso
-    rec = {"ok": bool(op.get("ok")), "by": by, "note": note, "at": now_iso(), "revision": int(p.get("revision", 0)) + 1,
-           "timing_revision": p.get("timing_revision"),
-           "backing_sha256": (p.get("assets", {}).get("backing") or {}).get("sha256")}
-    p["listening"] = rec
-    p.setdefault("listening_log", []).append(rec)
-    return ["đã ghi: " + ("đạt" if rec["ok"] else "chưa đạt") + " (" + by + ")"]
+    from .review import VERDICTS, line_hash
+    line = _line_of(p, op)
+    verdict = op.get("verdict")
+    if verdict not in VERDICTS:
+        raise EditError(f"lựa chọn nghe phải là {', '.join(VERDICTS)}")
+    by, note = _person(op)
+    h = line_hash(p, line)
+    if op.get("hash") not in (None, h):
+        raise EditError(f"dòng {line['id']} đã đổi sau khi nghe: nghe lại")
+    # a syllable with no start cannot have been heard right; a missing end is a technical error the gates hold anyway
+    if verdict == "ok" and any(t.get("start_ms") is None for t in line["tokens"]):
+        raise EditError(f"dòng {line['id']} còn tiếng chưa có mốc: chưa duyệt được")
+    rec = {"verdict": verdict, "by": by, "note": note, "at": now_iso(), "revision": int(p.get("revision", 0)) + 1,
+           "hash": h}
+    p.setdefault("line_reviews", {})[line["id"]] = rec
+    p.setdefault("review_log", []).append({"line_id": line["id"], **rec})
+    return [f"{line['id']}: {VERDICTS[verdict]} ({by})"]
+
+
+def op_nudge_line(p: dict, op: dict):
+    """Move a whole line by delta_ms (the review's 20 and 50 ms steps: later when the words run early, earlier when they
+    run late). A touching syllable before it ends where the line now starts; the line's last syllable ends before the
+    next one starts. Locked syllables are never moved."""
+    line = _line_of(p, op)
+    d = op.get("delta_ms")
+    if type(d) is not int or not 0 < abs(d) <= 1000:
+        raise EditError("độ nhích phải là số nguyên mili giây, khác 0, tối đa 1000")
+    toks = line["tokens"]
+    if any(t.get("start_ms") is None for t in toks):
+        raise EditError(f"dòng {line['id']} còn tiếng chưa có mốc")
+    if any(t.get("locked") for t in toks):
+        raise EditError(f"dòng {line['id']} có tiếng đã khóa: mở khóa trước khi nhích cả dòng")
+    seq = _order(p)
+    i0 = next(i for i, t in enumerate(seq) if t["id"] == toks[0]["id"])
+    before = next((x for x in reversed(seq[:i0]) if x.get("end_ms") is not None), None)
+    after = next((x for x in seq[i0 + len(toks):] if x.get("start_ms") is not None), None)
+    end = toks[-1].get("end_ms")  # a tapped line may have no end yet: it stays without one
+    first, last = toks[0]["start_ms"] + d, (toks[-1]["start_ms"] if end is None else end) + d
+    n = p.get("duration_ms") or 10**9
+    if first < 0 or last > n:
+        raise EditError("nhích ra ngoài bài")
+    if before is not None and first < before["end_ms"] and (before.get("locked") or cs(first) <= cs(before["start_ms"])):
+        raise EditError(f"chạm tiếng trước '{before['text']}' ({before['end_ms']} ms)")
+    if after is not None and last > after["start_ms"]:
+        last = after["start_ms"]
+        if cs(last) <= cs(toks[-1]["start_ms"] + d):
+            raise EditError(f"chạm tiếng sau '{after['text']}' ({after['start_ms']} ms)")
+    if before is not None and first < before["end_ms"]:
+        before["end_ms"] = first
+        before["source"] = "manual"
+    for t in toks:
+        t["start_ms"] += d
+        if t.get("end_ms") is not None:
+            t["end_ms"] += d
+        t["source"] = "manual"
+    if end is not None:
+        toks[-1]["end_ms"] = min(toks[-1]["end_ms"], last)
+    for c in p.get("countins", []):  # a hand-placed count-in keeps its line's entry
+        if c.get("line_id") == line["id"]:
+            c["entry_ms"] = toks[0]["start_ms"]
+    return [f"{line['id']}: nhích {d:+d} ms"]
+
+
+def op_restore_line(p: dict, op: dict):
+    """"Giữ bản cũ": a line's syllables back to their times before the machine's proposal (with the reasons they had
+    then). The syllable before the line gets its old end back too when the proposal had moved it."""
+    line = _line_of(p, op)
+    old = [t for t in line["tokens"] if isinstance(t.get("before_ai"), dict)]
+    if not old:
+        raise EditError(f"dòng {line['id']} không có bản cũ (máy chưa đề xuất cho dòng này)")
+    locked = [t["text"] for t in old if t.get("locked")]
+    if locked:
+        raise EditError(f"'{locked[0]}' đã khóa: mở khóa trước khi giữ bản cũ")
+    seq = _order(p)
+    i0 = next(i for i, t in enumerate(seq) if t["id"] == line["tokens"][0]["id"])
+    before = seq[i0 - 1] if i0 else None
+    group = list(old)
+    if before is not None and isinstance(before.get("before_ai"), dict) and not before.get("locked"):
+        group.insert(0, before)
+    for t in group:
+        b = t["before_ai"]
+        if t is before:
+            t["end_ms"] = b.get("end_ms")  # only its end: its start belongs to its own line
+        else:
+            t["start_ms"], t["end_ms"] = b.get("start_ms"), b.get("end_ms")
+            t["source"] = b.get("source") if b.get("source") in SOURCES_OK else "import"
+            t["review_reasons"] = list(b.get("reasons") or [])
+            t.pop("confidence", None)
+            del t["before_ai"]
+    prev_end, prev = None, None
+    for t in _order(p):
+        a, e = t.get("start_ms"), t.get("end_ms")
+        if a is not None and prev_end is not None and a < prev_end:
+            raise EditError(f"bản cũ của '{t['text']}' chồng lên '{prev['text']}': sửa tay")
+        if e is not None:
+            prev_end, prev = e, t
+    return [f"{line['id']}: giữ bản cũ ({len(old)} tiếng)"]
 
 
 def op_anchor_section(p: dict, op: dict):
@@ -574,7 +733,8 @@ def op_anchor_section(p: dict, op: dict):
 
 
 OPS = {
-    "listen": op_listen, "anchor_section": op_anchor_section,
+    "listen": op_listen, "anchor_section": op_anchor_section, "review_line": op_review_line,
+    "nudge_line": op_nudge_line, "restore_line": op_restore_line,
     "set_token": op_set_token, "lock": op_lock, "shift": op_shift, "stretch": op_stretch, "split_token": op_split_token,
     "merge_tokens": op_merge_tokens, "split_line": op_split_line, "merge_lines": op_merge_lines, "set_line": op_set_line,
     "edit_line_text": op_edit_line_text, "delete_line": op_delete_line, "insert_line": op_insert_line,

@@ -88,9 +88,37 @@ def _proc_kb(pid: int, key: str) -> int | None:
     return None
 
 
+def _win_kb(proc: subprocess.Popen) -> int | None:
+    """Windows: the child's working set (its RAM in use, as VmRSS on Linux), in kB, from the handle Popen holds"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+        c = PMC()
+        c.cb = ctypes.sizeof(PMC)
+        k32 = ctypes.windll.kernel32
+        k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+        if k32.K32GetProcessMemoryInfo(int(proc._handle), ctypes.byref(c), c.cb):
+            return c.WorkingSetSize // 1024
+    except Exception:  # noqa: BLE001 - no reading: no ceiling, never a crash
+        return None
+    return None
+
+
+def _rss_kb(proc: subprocess.Popen) -> int | None:
+    return _win_kb(proc) if sys.platform == "win32" else _proc_kb(proc.pid, "VmRSS")
+
+
 def run_worker(job: dict, *, python: str | None = None, threads: int = 2, limit_mb: int = LIMIT_MB,
                timeout_s: int = 3600, should_stop=None) -> dict:
-    """Run one job in its own process; watch its memory (Linux/WSL) and kill it above limit_mb"""
+    """Run one job in its own process; watch its memory (Linux/WSL: /proc, Windows: its working set) and kill it above
+    limit_mb"""
     with tempfile.TemporaryDirectory(prefix="bokin-can-") as d:
         jf, rf = Path(d) / "job.json", Path(d) / "result.json"
         jf.write_text(json.dumps({**job, "threads": threads}, ensure_ascii=False), encoding="utf-8")
@@ -105,7 +133,7 @@ def run_worker(job: dict, *, python: str | None = None, threads: int = 2, limit_
                                 env=env, cwd=d, stdout=logf, stderr=subprocess.STDOUT)
         peak_kb, swap_kb, why = 0, 0, None
         while proc.poll() is None:
-            rss = _proc_kb(proc.pid, "VmRSS")
+            rss = _rss_kb(proc)
             if rss:
                 peak_kb = max(peak_kb, rss)
                 swap_kb = max(swap_kb, _proc_kb(proc.pid, "VmSwap") or 0)
@@ -374,5 +402,6 @@ def apply(folder: Path, proposal_file: Path) -> tuple[dict, list[str]]:
     prop = json.loads(Path(proposal_file).read_text(encoding="utf-8"))
     if not prop.get("proposals"):
         return p, ["không có đề xuất nào"]
-    return st.edit(p["revision"], [{"op": "apply_proposal", "proposals": prop["proposals"]}],
+    return st.edit(p["revision"], [{"op": "apply_proposal", "proposals": prop["proposals"], "model": prop.get("method"),
+                                    "file": Path(proposal_file).name}],
                    label=f"nhận đề xuất {prop.get('method')}")
