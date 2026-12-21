@@ -89,7 +89,9 @@ def _proc_kb(pid: int, key: str) -> int | None:
 
 
 def _win_kb(proc: subprocess.Popen) -> int | None:
-    """Windows: the child's working set (its RAM in use, as VmRSS on Linux), in kB, from the handle Popen holds"""
+    """Windows: the RAM in use (working set, as VmRSS on Linux) of the child and every process it started, in kB. The
+    python.exe of a venv is a launcher that runs the real interpreter as its own child: the model's memory is there, not
+    in the process Popen holds (killing the launcher ends it: the launcher keeps it in a kill-on-close job)."""
     try:
         import ctypes
         from ctypes import wintypes
@@ -100,15 +102,68 @@ def _win_kb(proc: subprocess.Popen) -> int | None:
                         ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
                         ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
                         ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
-        c = PMC()
-        c.cb = ctypes.sizeof(PMC)
-        k32 = ctypes.windll.kernel32
+
+        class PE(ctypes.Structure):  # PROCESSENTRY32W
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                        ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", ctypes.c_wchar * 260)]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # its own copy: argtypes set here stay here
+        k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PE)]
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
         k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
-        if k32.K32GetProcessMemoryInfo(int(proc._handle), ctypes.byref(c), c.cb):
-            return c.WorkingSetSize // 1024
+        k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(ctypes.c_ulonglong)] * 4
+
+        def started(h) -> int:
+            t = [ctypes.c_ulonglong() for _ in range(4)]
+            return t[0].value if k32.GetProcessTimes(h, *[ctypes.byref(x) for x in t]) else 0
+
+        def kb_and_start(h) -> tuple[int, int]:
+            c = PMC()
+            c.cb = ctypes.sizeof(PMC)
+            kb = c.WorkingSetSize // 1024 if k32.K32GetProcessMemoryInfo(h, ctypes.byref(c), c.cb) else 0
+            return kb, started(h)
+
+        root_kb, root_start = kb_and_start(int(proc._handle))
+        snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+        if not snap or snap == wintypes.HANDLE(-1).value:
+            return root_kb or None
+        kids: dict[int, list[int]] = {}
+        try:
+            e = PE()
+            e.dwSize = ctypes.sizeof(PE)
+            ok = k32.Process32FirstW(snap, ctypes.byref(e))
+            while ok:
+                kids.setdefault(e.th32ParentProcessID, []).append(e.th32ProcessID)
+                ok = k32.Process32NextW(snap, ctypes.byref(e))
+        finally:
+            k32.CloseHandle(snap)
+        total, todo, seen = root_kb, list(kids.get(proc.pid, [])), {proc.pid}
+        while todo:
+            pid = todo.pop()
+            if pid in seen:
+                continue
+            seen.add(pid)
+            h = k32.OpenProcess(0x1000 | 0x0010, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ
+            if not h:
+                continue
+            try:
+                kb, start = kb_and_start(h)
+            finally:
+                k32.CloseHandle(h)
+            if start and root_start and start < root_start:
+                continue  # an older process that has a reused PID as its parent: not ours
+            total += kb
+            todo.extend(kids.get(pid, []))
+        return total or None
     except Exception:  # noqa: BLE001 - no reading: no ceiling, never a crash
         return None
-    return None
 
 
 def _rss_kb(proc: subprocess.Popen) -> int | None:
