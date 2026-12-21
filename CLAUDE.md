@@ -54,7 +54,10 @@
 - `core/reconcile.py` (K6, lệnh `doi-soat`): `ghi-chu.csv` (mục `kiem` của một bản, loại và việc: nghe/đọc/xem/kỹ
   thuật, không rõ thì `unknown`), `moc.csv` (mọi tiếng, đầu và đuôi, các bước M1 thô → lai, nhóm merged/entry/held/
   ordinary/missing, neo), theo mẫu của bộ đối soát kèm bài đánh giá ChatGPT; ra thư mục mới, dữ liệu bài thật ngoài git.
-  `.github/workflows/windows.yml`: máy Windows của GitHub (không phải máy của chủ), bài tổng hợp, thư mục tên tiếng Việt.
+  `.github/workflows/windows.yml`: máy Windows của GitHub (không phải máy của chủ), bài tổng hợp, thư mục tên tiếng Việt
+  (0.6.0, 21/12/2026: 118 đạt, 1 bỏ qua, `lo-thu`, `dung-thu` đạt). Trên Windows python.exe của venv là chương trình mồi
+  chạy trình thông dịch thật làm tiến trình con: giới hạn RAM (`run._win_kb`) cộng cả cây tiến trình; `tests/fixtures`
+  giữ nguyên byte (`.gitattributes`); CSV ghi bằng byte.
 - `store.py` còn ghi `history/import.json.gz` (mốc nhập, M1, không bao giờ dọn), `history/log.jsonl` (giờ, bản, thao
   tác, `ops`) và `history/activity.jsonl` (`activity()`: phát, dừng, xem thử, rời/quay lại trang, việc nền; máy chủ nhận
   `POST /api/activity` chỉ các sự kiện trong `ACTIVITY`). `media/sync.py`: tương quan thấp (≥ 0,15) mà ≥ 4 cửa sổ cùng
