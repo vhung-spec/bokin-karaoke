@@ -185,6 +185,14 @@ def test_relative_folders_from_another_working_folder(short_project):
     assert (Path(out["folder"]) / "karaoke.mp4").is_file()
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait()
+
+
 def test_t12_vietnamese_paths_no_overwrite_and_a_killed_export(demo_project, tmp_path):
     src = STARTER / "media" / "dem.wav"
     before = sha(src)
@@ -193,11 +201,11 @@ def test_t12_vietnamese_paths_no_overwrite_and_a_killed_export(demo_project, tmp
     time.sleep(1.1)
     second = Path(cli_json("xuat", demo_project, "--nhap")["folder"])
     assert first != second and (first / "karaoke.mp4").stat().st_mtime_ns == stamp
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     proc = subprocess.Popen([sys.executable, "-m", "bokin_karaoke", "xuat", str(demo_project), "--nhap"], cwd=ROOT,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **group)
     time.sleep(3.0)
-    os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait()
+    _kill_tree(proc)  # the export and its FFmpeg, as a power cut would
     finals = [o for o in (demo_project / "xuat").iterdir() if not o.name.startswith(".")]
     assert sorted(finals) == sorted([first, second])  # nothing half-made under a real name
     assert sha(src) == before

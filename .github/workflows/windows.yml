@@ -48,6 +48,7 @@ jobs:
       - name: Tests (temporary folders with Vietnamese names)
         run: |
           $t = Join-Path $env:RUNNER_TEMP "Thư mục thử"
+          New-Item -ItemType Directory -Force $t | Out-Null  # pytest makes only the last folder of --basetemp
           $sw = [Diagnostics.Stopwatch]::StartNew()
           .venv\Scripts\python -m pytest -q --basetemp "$t\pytest" -p no:cacheprovider 2>&1 | Tee-Object "$env:RUNNER_TEMP\bao-cao\pytest.txt"
           $code = $LASTEXITCODE
