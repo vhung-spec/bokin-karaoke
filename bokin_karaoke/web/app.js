@@ -13,7 +13,7 @@ const TOKEN = (() => {
 })();
 
 const ROLE_NAMES = { backing: "Nhạc đệm", vocal_guide: "Giọng", mix: "Có giọng", lyrics: "Lời", timing: "Mốc",
-  beats: "Phách", background: "Nền", logo: "Logo" };
+  beats: "Phách", background: "Nền", logo: "Logo", sung_lyrics: "Lời Suno đổi chữ" };
 const SOURCES = ["backing", "vocal_guide", "mix"];
 
 const S = {

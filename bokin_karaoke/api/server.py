@@ -370,9 +370,10 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
         if p["revision"] != rev:
             return JSONResponse({"error": "bản đã thay đổi: tải lại", "current": p["revision"]}, 409)
         changes = [tuple(int(v) for v in c) for c in body.get("changes") or []] or None
+        sung = ws.path(str(body["sung_lyrics"])) if body.get("sung_lyrics") else None  # respelled lyrics Suno sang
         try:
             rep = import_timing(p, f, offset_ms=int(body.get("offset_ms") or 0), trust=body.get("trust") or "take",
-                                changes=changes)
+                                changes=changes, sung_lyrics=sung)
         except (ValueError, OSError) as e:
             return JSONResponse({"error": str(e)}, 422)
         try:
@@ -433,7 +434,8 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
                                     logo=f("logo"), beats=f("beats"), key_label=str(body.get("key_label") or ""),
                                     template=str(body.get("template") or "moon-v1"),
                                     offset_ms=int(body.get("offset_ms") or 0), trust=body.get("trust") or "take",
-                                    release=f("release"),
+                                    release=f("release"), sung_lyrics=f("sung_lyrics"),
+                                    split_voice=body.get("split_voice", True) is not False,
                                     changes=[tuple(int(v) for v in c) for c in body.get("changes") or []] or None)
         except (CreateError, AssetError, ValueError, OSError) as e:
             return JSONResponse({"error": str(e)}, 422)

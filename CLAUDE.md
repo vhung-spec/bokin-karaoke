@@ -21,9 +21,15 @@
   phần còn lại của đoạn hoặc tới hết bài; `listen`; `apply_proposal` chỉ nhận khi mốc chưa đổi), `store.py`
   (lịch sử, hoàn tác, xung đột theo revision), `score.py` (như `score_timing.py` của bộ mẫu).
 - `bokin_karaoke/importers/`: `timing.py` (Suno words, LRC, dự án; `fill_gaps` chia đều tiếng gộp/thiếu, đánh dấu
-  "mốc tạm"), `assets.py` (mã băm, vai, `check_sync`), `bokin_release.py` (bản duyệt BOKIN, chỉ đọc: đề xuất vai cả
-  lời và mốc thực; `inside_release`), `create.py` (không tạo dự án trong bản duyệt; máy chủ lưu vào `karaoke/`).
-- `bokin_karaoke/media/`: `probe.py` (ffprobe, giải mã), `sync.py` (tương quan chéo trên các cửa sổ 8 s có tiếng).
+  "mốc tạm"; `suno_rows` đọc tệp Suno), `respelled.py` (`--loi-suno`: mốc Suno theo lời đã đổi chữ Lời Đồng Âm ghép về
+  tiếng của lời duyệt: `canon` các cách viết đọc giống, chữ kéo dài là chữ cuối lặp không dấu, `group` quy hoạch động có
+  "khác chữ"/"thừa"; chữ cái Suno khớp bằng difflib; ranh giới giữa một chữ Suno > 150 ms là "mốc tạm"; `looks_respelled`
+  cảnh báo lời đổi chữ đưa nhầm vào `--loi`), `assets.py` (mã băm, vai, `check_sync`), `bokin_release.py` (bản duyệt
+  BOKIN, chỉ đọc: đề xuất vai cả lời và mốc thực; `inside_release`), `create.py` (không tạo dự án trong bản duyệt; máy
+  chủ lưu vào `karaoke/`).
+- `bokin_karaoke/media/`: `probe.py` (ffprobe, giải mã), `sync.py` (tương quan chéo trên các cửa sổ 8 s có tiếng),
+  `separate.py` (giọng = bản có giọng trừ nhạc đệm, FLAC 24-bit, chỉ khi chỗ chỉ có nhạc trừ ra im hẳn và nhạc không còn
+  trong hiệu số; `tao` tự làm khi có `--co-giong` mà chưa có giọng, ghi `giong-tach.flac`; `--khong-tach-giong`).
 - `bokin_karaoke/render/`: `video.py` (FFmpeg, đo chữ đã vẽ trên nền magenta, kiểm MP4), `package.py` (xuất trong thư
   mục tạm rồi đổi tên, không ghi đè; kiểm khớp hát mẫu trước khi dựng; xem thử, `warning_spots`, `preview_audio`: có
   giọng chỉ khi chuỗi kiểm khớp tới nhạc đệm đạt), `still.py` (ảnh xem mẫu).

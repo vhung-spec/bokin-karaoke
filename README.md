@@ -71,6 +71,17 @@ Trên Windows: `.venv\Scripts\pip install -r requirements.txt`. FFmpeg đặt �
    - Bản đệm đã chèn thêm dạo hoặc cắt so với nguồn mốc: `--chen 1:34.545+4000` (chèn 4 giây tại 1:34.545 của nguồn),
      `--chen 2:10-2500` (cắt 2,5 giây). Lệch đều cả bài: `--lech-ms 120`. Neo từng điểm: `--neo 1:02.40=1:04.40`.
    - `--co-giong`, `--giong`: tự kiểm đồng bộ với nhạc đệm (khác phiên bản, khác lần hát thì cảnh báo, không tự dịch).
+   - Có `--co-giong` mà chưa có `--giong`: app thử lấy giọng = bản có giọng trừ nhạc đệm, ghi `giong-tach.flac` trong
+     dự án. Chỉ làm khi bản có giọng **đúng là** nhạc đệm cộng giọng (cùng tần số mẫu, cùng độ dài, chỗ chỉ có nhạc trừ
+     ra im hẳn, nhạc không bị nén hay dời): bản đã master, lệch mẫu, nhạc bị nén khi có giọng thì báo lý do, không ghi gì.
+     Không muốn tách: `--khong-tach-giong`. Có giọng tách thì nghe căn và căn tự động (`duoi`) dùng được.
+   - `--loi-suno loi-doi-chu.txt`: khi Suno hát theo **lời đã đổi chữ** (Lời Đồng Âm: "Tr iều u" thay cho "Chiều"),
+     mốc Suno đi theo lời đó chứ không theo lời hiện. App ghép mốc về từng tiếng của `--loi`: các mảnh đọc giống tiếng
+     gốc (k/c, tr/ch, s/x, d/gi/r/v, ph/f, ngh/ng, gh/g, y/i, không so dấu thanh) cộng các chữ kéo dài (chữ cuối lặp lại,
+     không dấu: "mưa a", "thuyềnn") là một tiếng; thời gian từ chữ đầu tới hết chữ kéo dài. Một chữ Suno chứa đuôi tiếng
+     này và đầu tiếng sau ("a suống") được chia theo số chữ cái; chữ đó dài hơn 150 ms thì tiếng sau ghi "mốc tạm" để nghe.
+     Tiếng không đọc ra từ lời đổi chữ vẫn nhận mốc của các mảnh hát thay nó và ghi "khác chữ"; lời hiện không bao giờ
+     bị đổi. Đưa nhầm lời đổi chữ vào `--loi` thì app cảnh báo. `nhap-moc` cũng nhận `--loi-suno`.
 
 2. Kiểm: `.venv/bin/python -m bokin_karaoke kiem "Du an/Ten bai" --chinh-thuc`. Ba vùng đáng nghe nhất ở đầu kết quả.
 
@@ -264,7 +275,10 @@ CTC, cửa sổ, đuôi theo giọng, chấm, tệp chuẩn chỉ đọc, bảng
 nhau, mô hình chưa kiểm hoặc CC BY-NC bị từ chối, mô hình chạy tiến trình riêng, vượt RAM, thiếu thư viện, sai mã băm;
 mô hình giả, không tải gì), `tests/test_k5.py` (lô: trạng thái, một cửa sổ chạy, lô của bản app mới hơn bị từ chối,
 việc lỗi không chặn lô và chỉ việc lỗi chạy lại, tắt cửa sổ chạy lô hoặc cả tiến trình dựng rồi khôi phục, thư mục giờ là
-bài khác; đóng gói: giấy phép, không trọng số, không khóa, không ghi đè). Gồm bộ mẫu Bến đò trăng (13 bài thử của
+bài khác; đóng gói: giấy phép, không trọng số, không khóa, không ghi đè), `tests/test_respelled.py` (mốc Suno của lời
+đổi chữ về tiếng thật: cách viết đọc giống, chữ kéo dài, tiếng hát khác chữ, mảnh thừa, Suno thiếu chữ cái; bài tự viết
+đổi chữ bằng máy), `tests/test_separate.py` (giọng = bản có giọng trừ nhạc đệm, đúng từng mẫu; bản đã master, lệch mẫu,
+nhạc bị nén, bản mã hóa lại thì từ chối). Gồm bộ mẫu Bến đò trăng (13 bài thử của
 bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:
 
 | Ca | Bài kiểm |

@@ -4,8 +4,12 @@
   python -m bokin_karaoke tao <thư mục dự án> --ten "..." --dem nhac-dem.wav --loi loi.txt [--moc moc.json|.lrc]
           [--giong giong.wav] [--co-giong ban-co-giong.wav] [--nen nen.mp4|anh.jpg] [--phach timeline.json]
           [--tong "La thứ"] [--lech-ms N | --neo nguon:dem ...] [--goi-y] [--ban-duyet <thư mục bản duyệt>]
+          [--loi-suno loi-doi-chu.txt]   mốc Suno theo lời đã đổi chữ (Lời Đồng Âm), ghép về tiếng của --loi
+          [--khong-tach-giong]   (mặc định: có --co-giong mà chưa có --giong thì giọng = bản có giọng trừ nhạc đệm,
+                                  chỉ khi hai tệp khớp từng mẫu)
   python -m bokin_karaoke tu-du-an <thư mục dự án> <project.json|demo.json>
   python -m bokin_karaoke nhap-moc <thư mục dự án> <tệp mốc> [--lech-ms N | --neo ... | --chen 1:34.5+4000] [--goi-y]
+          [--loi-suno loi-doi-chu.txt]
   python -m bokin_karaoke sua <thư mục dự án> '{"op": "split_line", ...}' | @ops.json
   python -m bokin_karaoke gan <thư mục dự án> background|logo|backing|mix|vocal_guide <tệp>
   python -m bokin_karaoke kiem <thư mục dự án> [--chinh-thuc]
@@ -115,14 +119,26 @@ def cmd_kiem_may(a) -> int:
     return 0 if ok else 1
 
 
+def _import_errors() -> tuple:
+    from .importers.create import CreateError
+    from .importers.respelled import RespellError
+    from .importers.timing import ImportError_
+    return CreateError, RespellError, ImportError_
+
+
 def cmd_tao(a) -> int:
     from .importers.create import create_project
-    p, rep = create_project(Path(a.folder), title=a.ten, backing=a.dem and Path(a.dem), lyrics=a.loi and Path(a.loi),
-                            timing=a.moc and Path(a.moc), vocal=a.giong and Path(a.giong), mix=a.co_giong and Path(a.co_giong),
-                            background=a.nen and Path(a.nen), logo=a.logo and Path(a.logo), beats=a.phach and Path(a.phach),
-                            key_label=a.tong or "", template=a.mau, offset_ms=a.lech_ms, anchors=_anchors(a.neo),
-                            trust="hint" if a.goi_y else "take", release=a.ban_duyet and Path(a.ban_duyet),
-                            project_id=a.ma, changes=_changes(a.chen))
+    try:
+        p, rep = create_project(
+            Path(a.folder), title=a.ten, backing=a.dem and Path(a.dem), lyrics=a.loi and Path(a.loi),
+            timing=a.moc and Path(a.moc), vocal=a.giong and Path(a.giong), mix=a.co_giong and Path(a.co_giong),
+            background=a.nen and Path(a.nen), logo=a.logo and Path(a.logo), beats=a.phach and Path(a.phach),
+            key_label=a.tong or "", template=a.mau, offset_ms=a.lech_ms, anchors=_anchors(a.neo),
+            trust="hint" if a.goi_y else "take", release=a.ban_duyet and Path(a.ban_duyet), project_id=a.ma,
+            changes=_changes(a.chen), sung_lyrics=a.loi_suno and Path(a.loi_suno), split_voice=not a.khong_tach_giong)
+    except _import_errors() as e:
+        print(str(e), file=sys.stderr)
+        return 2
     _print({"project": str(Path(a.folder) / "project.json"), "revision": p["revision"], "duration_ms": p["duration_ms"],
             **rep})
     return 0
@@ -141,8 +157,13 @@ def cmd_nhap_moc(a) -> int:
     st = ProjectStore(Path(a.folder))
     p = st.load()
     rev = p["revision"]
-    rep = import_timing(p, Path(a.file), offset_ms=a.lech_ms, anchors=_anchors(a.neo), trust="hint" if a.goi_y else "take",
-                        changes=_changes(a.chen))
+    try:
+        rep = import_timing(p, Path(a.file), offset_ms=a.lech_ms, anchors=_anchors(a.neo),
+                            trust="hint" if a.goi_y else "take", changes=_changes(a.chen),
+                            sung_lyrics=a.loi_suno and Path(a.loi_suno))
+    except _import_errors() as e:
+        print(str(e), file=sys.stderr)
+        return 2
     st.save(p, rev, timing=True, label=f"nhập mốc {Path(a.file).name}")
     _print(rep)
     return 0
@@ -580,6 +601,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--goi-y", action="store_true", help="mốc của lần hát khác: chỉ là gợi ý")
     s.add_argument("--chen", nargs="*", help="bản đệm đã chèn/cắt so với nguồn mốc: 1:34.545+4000 (chèn 4 s), 2:10-2500 (cắt)")
     s.add_argument("--ma", default=None, help="mã dự án (mặc định: từ tên bài và giờ tạo)")
+    s.add_argument("--khong-tach-giong", action="store_true",
+                   help="không tự tách giọng (bản có giọng trừ nhạc đệm) khi chưa có --giong")
+    s.add_argument("--loi-suno", help="lời đã đổi chữ đưa cho Suno hát (Lời Đồng Âm): mốc Suno theo lời này được ghép về từng tiếng của lời duyệt")
     s.set_defaults(fn=cmd_tao)
     s = sub.add_parser("tu-du-an")
     s.add_argument("folder")
@@ -593,6 +617,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--neo", nargs="*")
     s.add_argument("--goi-y", action="store_true")
     s.add_argument("--chen", nargs="*", help="như ở lệnh tao")
+    s.add_argument("--loi-suno", help="như ở lệnh tao")
     s.set_defaults(fn=cmd_nhap_moc)
     s = sub.add_parser("kiem")
     s.add_argument("folder")

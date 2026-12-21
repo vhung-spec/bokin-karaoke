@@ -17,6 +17,7 @@ from ..core import model
 from ..core.clock import ClockMap
 from ..core.store import ProjectStore
 from ..core.text import nfc
+from . import respelled
 from . import timing as tm
 from .assets import check_sync, register
 from .bokin_release import inside_release, read_release, song_fields
@@ -47,11 +48,23 @@ def clock_from(offset_ms: int = 0, anchors: list[tuple[int, int]] | None = None,
 
 
 def import_timing(p: dict, path: Path, *, offset_ms: int = 0, anchors=None, trust: str = "take",
-                  only_ids: set[str] | None = None, changes=None) -> dict:
-    kind, words, unit, notes = tm.read_any(path, p.get("duration_ms"))
+                  only_ids: set[str] | None = None, changes=None, sung_lyrics: Path | None = None) -> dict:
+    """sung_lyrics: the respelled lyrics Suno was given (Lời Đồng Âm), when Suno's words follow those and not the
+    approved text: the times are grouped back onto the approved syllables (importers.respelled)."""
+    if sung_lyrics is not None:
+        if tm.detect_kind(path) != "suno-words":
+            raise CreateError("lời đổi chữ chỉ dùng với mốc từng chữ của Suno (tệp .json)")
+        sung = read_text_file(Path(sung_lyrics))
+        kind = "suno-words"
+        words, unit, notes = respelled.read(Path(path), sung, [t["text"] for _, t in model.all_tokens(p)],
+                                            p.get("duration_ms"), sung_name=Path(sung_lyrics).name)
+    else:
+        kind, words, unit, notes = tm.read_any(path, p.get("duration_ms"))
     cm = clock_from(offset_ms, anchors, changes)
     pl = tm.plan(p, words, kind=kind, clock=cm, file=Path(path), unit=unit, notes=notes, trust=trust)
     rec = tm.apply(p, pl, only_ids=only_ids)
+    if sung_lyrics is not None:
+        rec["sung_lyrics"] = {"file": Path(sung_lyrics).name, "sha256": respelled.sha256_text(sung)}
     if kind == "project":
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
         firsts = {line["tokens"][0]["start_ms"]: line["id"] for line in p["lines"] if line["tokens"] and
@@ -70,15 +83,39 @@ def import_timing(p: dict, path: Path, *, offset_ms: int = 0, anchors=None, trus
     return {**pl.summary(), "batch": rec["id"], "changed": rec["changed"], "skipped_locked": rec["skipped_locked"]}
 
 
+def _split_voice(mix: Path, backing: Path, folder: Path, report: dict) -> Path | None:
+    from ..media.probe import MediaError
+    from ..media.separate import voice_from_mix
+    out = folder / "giong-tach.flac"
+    try:
+        r = voice_from_mix(mix, backing, out)
+    except (MediaError, OSError) as e:
+        report["notes"].append(f"không tách được giọng từ bản có giọng: {e}")
+        return None
+    report["voice_split"] = r
+    if not r["ok"]:
+        report["notes"].append(f"không tách giọng (bản có giọng trừ nhạc đệm): {r['why']}")
+        return None
+    report["notes"].append(f"giọng tách = bản có giọng trừ nhạc đệm, đúng từng mẫu ({r['silent_share']:.0%} chỗ chỉ có nhạc"
+                           f" trừ ra im hẳn): {out.name}")
+    return out
+
+
 def create_project(folder: Path, *, title: str, backing: Path | None = None, lyrics: Path | str | None = None,
                    timing: Path | None = None, vocal: Path | None = None, mix: Path | None = None,
                    background: Path | None = None, logo: Path | None = None, beats: Path | None = None,
                    key_label: str = "", genre_label: str = "BOLERO", template: str = "moon-v1", offset_ms: int = 0,
                    anchors=None, trust: str = "take", release: Path | None = None, project_id: str | None = None,
-                   backing_approved: bool | None = None, changes=None) -> tuple[dict, dict]:
+                   backing_approved: bool | None = None, changes=None, sung_lyrics: Path | None = None,
+                   split_voice: bool = True) -> tuple[dict, dict]:
+    """sung_lyrics: the respelled lyrics Suno sang from, when the times follow them (see import_timing).
+    split_voice: with a voiced mix and the backing but no voice of its own, the voice is the mix minus the backing when
+    the mix is exactly the two added (media.separate), written to giong-tach.flac in the project."""
     folder = Path(folder)
     if inside_release(folder):
         raise CreateError("không tạo dự án trong thư mục bản duyệt (bản duyệt chỉ đọc): chọn thư mục khác")
+    if (folder / "project.json").exists():
+        raise CreateError(f"đã có dự án ở {folder}")
     report: dict = {"warnings": [], "notes": []}
     p = model.new_project(title, project_id=project_id, key_label=key_label, template=template)
     p["genre_label"] = genre_label
@@ -92,6 +129,7 @@ def create_project(folder: Path, *, title: str, backing: Path | None = None, lyr
         sha = {a["path"]: a["sha256"] for a in info["assets"]}
         backing = backing or (Path(roles["backing"]) if roles.get("backing") else None)
         mix = mix or (Path(roles["mix"]) if roles.get("mix") else None)
+        voice_is_mix = vocal is None and bool(roles.get("mix")) and roles.get("vocal_guide") == roles.get("mix")
         vocal = vocal or (Path(roles["vocal_guide"]) if roles.get("vocal_guide") else None)
         beats = beats or (Path(roles["beats"]) if roles.get("beats") else None)
         if lyrics is None and roles.get("lyrics"):
@@ -104,11 +142,22 @@ def create_project(folder: Path, *, title: str, backing: Path | None = None, lyr
             backing_approved = True
     else:
         sha = {}
+        voice_is_mix = False
+    split = None
+    if split_voice and backing and mix and (vocal is None or voice_is_mix):
+        split = _split_voice(Path(mix), Path(backing), folder, report)
+        if split:
+            vocal = split
+            sha.pop(str(split), None)
     for role, path in (("backing", backing), ("vocal_guide", vocal), ("mix", mix), ("background", background),
                        ("logo", logo)):
         if path:
             extra = {"origin_release": str(release)} if release and str(path) in sha else None
-            rec, w = register(p, role, Path(path), folder, origin="bokin-release" if extra else "file", extra=extra,
+            origin = "bokin-release" if extra else "file"
+            if role == "vocal_guide" and split is not None and path == split:
+                origin, extra = "tach-giong", {"split_from": {"mix": Path(mix).name, "backing": Path(backing).name},
+                                               "split": report["voice_split"]}
+            rec, w = register(p, role, Path(path), folder, origin=origin, extra=extra,
                               expect_sha256=sha.get(str(path)))
             if role == "backing" and backing_approved is not None:
                 rec["approved"] = bool(backing_approved)
@@ -133,6 +182,11 @@ def create_project(folder: Path, *, title: str, backing: Path | None = None, lyr
         report["notes"] += model.set_lyrics(p, raw)
         report["lines"] = len(p["lines"])
         report["tokens"] = sum(len(x["tokens"]) for x in p["lines"])
+        odd, some = respelled.looks_respelled([t["text"] for _, t in model.all_tokens(p)])
+        if odd:
+            report["warnings"].append(
+                "lời có vẻ là lời đã đổi chữ cho Suno (có tiếng không nguyên âm: " + ", ".join(repr(x) for x in some) +
+                "): video hiện đúng chữ này. Lời để hiện là lời gốc; lời đổi chữ đưa vào --loi-suno")
         flagged = sum(1 for _, t in model.all_tokens(p) if t["review_reasons"])
         if flagged:
             report["notes"].append(f"{flagged} tiếng cần ghi cách đọc hoặc kiểm (số, viết tắt, tên riêng, trong ngoặc)")
@@ -140,7 +194,7 @@ def create_project(folder: Path, *, title: str, backing: Path | None = None, lyr
         if not p["lines"]:
             raise CreateError("cần lời chuẩn trước khi nhập mốc (mốc được gắn vào lời đã duyệt, không thay lời)")
         report["timing"] = import_timing(p, Path(timing), offset_ms=offset_ms, anchors=anchors, trust=trust,
-                                         changes=changes)
+                                         changes=changes, sung_lyrics=sung_lyrics and Path(sung_lyrics))
     if beats:
         b, kind = tm.read_beats(Path(beats))
         cm = clock_from(offset_ms, anchors)

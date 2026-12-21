@@ -76,15 +76,14 @@ def _seconds_or_ms(entry: dict, duration_ms: int | None) -> tuple[float | None, 
     return None, None, "?"
 
 
-def read_suno_words(path: Path, duration_ms: int | None = None) -> tuple[list[Word], str, list[str]]:
-    """Suno's word times (`{"words": [{"word", "start_s", "end_s"}...]}` or a list). A word may carry a section tag and a
-    newline ("[Chorus]\\nEm"); the tag is dropped from the words, the newline marks a line start. A word holding several
-    syllables keeps its span on the group: the first syllable gets the start, the last the end, the middle ones nothing."""
+def suno_rows(path: Path, duration_ms: int | None = None) -> tuple[list[dict], str, list[str]]:
+    """Suno's word list as read (`{"words": [{"word", "start_s", "end_s"}...]}` or a list): each row's raw text and its
+    times in ms, the unit found (never guessed silently: a guess is a note)."""
     data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     rows = data.get("words") if isinstance(data, dict) else data
     if not isinstance(rows, list):
         rows = data.get("aligned_words") or data.get("alignedWords") or []
-    words, notes, units = [], [], set()
+    notes, units = [], set()
     raw_vals = []
     for e in rows:
         a, b, unit = _seconds_or_ms(e, duration_ms)
@@ -99,10 +98,22 @@ def read_suno_words(path: Path, duration_ms: int | None = None) -> tuple[list[Wo
             unit, k = "s (đoán từ độ lớn)", 1000.0
         notes.append(f"tệp không ghi đơn vị thời gian: {unit}; kiểm lại một chỗ bằng tai")
         raw_vals = [(None if a is None else a * k, None if b is None else b * k) for a, b in raw_vals]
+    out = [{"text": str(e.get("word") or e.get("text") or ""), "start_ms": None if a is None else int(round(a)),
+            "end_ms": None if b is None else int(round(b)), "success": e.get("success") is not False}
+           for e, (a, b) in zip(rows, raw_vals)]
+    return out, unit, notes
+
+
+def read_suno_words(path: Path, duration_ms: int | None = None) -> tuple[list[Word], str, list[str]]:
+    """Suno's word times as words. A word may carry a section tag and a newline ("[Chorus]\\nEm"); the tag is dropped from
+    the words, the newline marks a line start. A word holding several syllables keeps its span on the group: the first
+    syllable gets the start, the last the end, the middle ones nothing."""
+    rows, unit, notes = suno_rows(path, duration_ms)
+    words = []
     gid = 0
     prev_newline = True  # the first word starts a line
-    for e, (a, b) in zip(rows, raw_vals):
-        raw = _TAG.sub(" ", str(e.get("word") or e.get("text") or ""))
+    for e in rows:
+        raw = _TAG.sub(" ", e["text"])
         letters = [i for i, c in enumerate(raw) if c.isalnum()]
         if not letters:
             prev_newline = prev_newline or "\n" in raw
@@ -113,10 +124,9 @@ def read_suno_words(path: Path, duration_ms: int | None = None) -> tuple[list[Wo
         sylls = tokenize(text)
         if not sylls:
             continue
-        ai = None if a is None else int(round(a))
-        bi = None if b is None else int(round(b))
+        ai, bi = e["start_ms"], e["end_ms"]
         reasons = []
-        if e.get("success") is False:
+        if not e["success"]:
             reasons.append("Suno báo căn chữ này không thành công")
         if len(sylls) == 1:
             words.append(Word(sylls[0], ai, bi, line_start, reasons=reasons))
