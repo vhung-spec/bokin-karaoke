@@ -182,6 +182,36 @@ băm nhạc đệm). Sửa sau khi duyệt chỉ mở lại câu đổi mã. Tr�
 nghe lại cả bài; nay chỉ một câu. Bốn kết quả nghe (Đúng / sớm / muộn / Chưa rõ) gắn với mốc lúc nghe; câu sớm, muộn,
 chưa rõ chặn cổng "Đủ điều kiện giao".
 
+## K8: đợt đo 3 + 5 bài (23/12/2026, phần làm được trước khi có bài)
+
+Lệnh `bo-thu` (`bokin_karaoke/trials/`): danh sách bài `danh-sach.csv` (một dòng một lần hát), kiểm, nhập, khóa cấu
+hình, đo. Hướng dẫn người thử: `docs/dot-do.md`.
+
+- **Hai nhóm không chung bài**: 3 bài thử (`pilot`) để chọn cách và khóa cấu hình, ít nhất 5 bài giữ riêng
+  (`holdout`) đo một lần bằng cấu hình đã khóa. Cùng bài khi: cùng `song_id`; cùng tệp (mã băm) hoặc cùng tiếng sau
+  giải mã (WAV và FLAC của một lần thu); lời chung từ 60% cụm ba tiếng (tính trên lời ngắn hơn, nên một đoạn của bài
+  vẫn bị bắt). Cùng tên bài chỉ cảnh báo. Mọi bản phối, lần hát của một bài ở cùng một nhóm. `--loai-tru <dự án>`:
+  bài đã qua mốc máy hoặc đã duyệt (như bài thật đầu tiên) không được vào đợt.
+- **Mốc chuẩn độc lập**: mỗi lần hát có dự án `<mã>-chuan` không mốc; người gõ từng tiếng bằng tai (M0), khóa tiếng
+  chắc chắn. Khóa = `clear` (chấm), gõ mà không khóa = `uncertain` (đếm, không chấm), chưa gõ = `unlabelled`. Dự án
+  chuẩn đã nhập mốc Suno hay nhận đề xuất máy thì không dùng.
+- **Số đo**: sai số = mốc của cách đo trừ mốc gõ tay (âm: chữ sáng trước giọng); đầu và đuôi riêng; lệch có dấu
+  (trung vị), trung vị, P90, P95 tuyệt đối (hạng làm tròn lên, như `audit.py`), lớn nhất, trong 50/100/150 ms (mẫu số
+  gồm cả mốc máy không cho). Theo bài, trung bình đều theo bài theo nhóm, giọng, nhóm khó; theo loại mốc (đầu câu, trong
+  chữ Suno gộp, thường, cuối câu); so cặp trên cùng mốc. Bài không có mốc rõ ghi "chưa đo", không bao giờ 0. `moc/*.csv`
+  theo mẫu `moc.csv` của bộ đối soát (`audit.py moc` đọc được).
+- **Khóa cấu hình** (`bo-thu khoa`): mã băm các tệp của chuỗi làm mốc (nhập, đổi chữ, đồng hồ, tách giọng, đuôi, cửa
+  sổ, CTC, ngưỡng đo). Chưa khóa, hoặc mã nguồn đổi sau khi khóa, thì nhóm giữ riêng "chưa đo". Mỗi lần đo ghi vào
+  `do.log.jsonl` (thấy được nhóm giữ riêng đã đo mấy lần).
+
+Máy đo trên 8 bài **tổng hợp** (người gõ giả: đáp án ± 15 ms; không phải bằng chứng căn giọng): M1 đầu tiếng lệch có
+dấu +37 đến +48 ms (mốc kiểu Suno của bài thử muộn ~35 ms), đuôi M1 P95 ~900 ms (chữ ngân bị Suno cắt), M1 + đuôi theo
+giọng P95 ~60 ms. Nhập 8 bài (16 dự án) 42 s, đo 1 s trên máy phiên làm việc.
+
+**Chưa làm được, cần**: 8 bài thật (3 + 5, có nam, nữ), nhạc đệm không giọng và bản có giọng cùng gốc; người gõ mốc
+chuẩn (khác người sửa); bảng quyền `quyen.csv`; thời gian của người trên máy Windows MAY1. Tiêu chí K8 (giảm ≥ 30% thời
+gian người so với M1, không tăng lỗi nghiêm trọng) chỉ xét khi có các thứ đó.
+
 ## Việc còn lại (cần bài thật và người nghe)
 
 1. Trên bài thật đầu tiên của chủ (khi có nhạc đệm không giọng): `tham-do`, người nghe đặt và khóa mốc

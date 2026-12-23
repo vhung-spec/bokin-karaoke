@@ -77,6 +77,20 @@
   `proposals_applied`, dự án nhận đề xuất trước K7 thì đọc tên trong lý do "máy đề xuất (M3 <tên>; ...)" của tiếng),
   `core/timelog.py` (`cong-doan`: thời gian theo công đoạn từ log và activity, cột theo mẫu `cong_doan.csv`). Trang:
   thẻ `#reviewCard` (phím G J D S M R . , C), `#gates`, `#expGate`. Bài thử `tests/test_k7.py`.
+- K8 (0.6.1, lệnh `bo-thu mau|kiem|nhap|khoa|do`, hướng dẫn người thử `docs/dot-do.md`): `trials/setlist.py` (danh sách
+  `danh-sach.csv` một dòng một lần hát, `COLUMNS`; `check` chỉ đọc: thiếu tệp, URL/mã truy cập là lỗi và không chép giá
+  trị; cùng bài ở hai nhóm theo `song_id`, mã băm tệp, mã băm tiếng sau giải mã 8 kHz (`_audio`, nhớ theo cỡ và giờ tệp),
+  lời chung ≥ `SAME_LYRICS` cụm ba tiếng; tên chỉ cảnh báo; `--loai-tru` bài đã duyệt; pilot đúng 3, holdout ≥ 5; quyền
+  qua `rights.need`; `make_projects`: `<mã>-may` (M1, `song` = song_id, recording_id) và `<mã>-chuan` (không mốc, dùng
+  lại kiểm đồng bộ của `-may` qua `create_project(known_sync=)`) trong thư mục mới, làm trong `.tmp-*` rồi đổi tên;
+  `bo-thu.json` chỉ đọc; `lock_config`: mã băm các tệp `PIPELINE` và `LIMITS`, `cau-hinh-khoa.json`), `trials/accuracy.py`
+  (mốc chuẩn: khóa = clear, gõ không khóa = uncertain, chưa gõ = unlabelled; dự án chuẩn có mốc Suno, đề xuất máy thì
+  bỏ; M1 từ `import.json.gz`, `duoi` qua `run.propose`, `ban-sua` = bản người sửa; tầng mốc từ `reconcile.marks`;
+  `stats`: lệch có dấu, trung vị, P90, P95 (hạng làm tròn lên), mốc thiếu ở mẫu số, không mốc rõ = "chưa đo"; trung bình
+  đều theo bài; holdout chỉ khi `config_state` cùng mã băm và chỉ cách đã khóa; ra `sai-so.csv`, `tong-hop.csv`,
+  `cap.csv`, `nguoi.csv`, `cong_doan.csv`, `moc/<mã>.csv` (`audit.py moc` đọc được), `bao-cao.md`; `do.log.jsonl`).
+  `testing/trial_set.py`: 8 bài tổng hợp (câu của hai bài thử, 4 câu mỗi bài, `synth.make(lyrics=, intro_bars=,
+  lean=)`), `tap` thay người gõ (đáp án ± jitter). Bài thử `tests/test_k8.py` (~50 s).
 - `bokin_karaoke/jobs/batch.py` (K5): lô là thư mục (`lo.db` SQLite có `meta.schema`, `lo.log`, `log/viec-N-lan-M.log`,
   `khoa/`); một cửa sổ chạy mỗi lô (khóa `lo.lock`), mỗi việc một tiến trình (`python -m bokin_karaoke.jobs.batch _viec
   <lô> <số> <lần>`) giữ khóa riêng của việc: khôi phục đợi việc còn sống, xếp lại việc đã chết và xóa `.tmp-*-lo<số>`;

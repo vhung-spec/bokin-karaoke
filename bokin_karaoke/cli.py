@@ -51,6 +51,12 @@
           ba cổng: Xuất xem thử / Đủ điều kiện giao / Được phép phát hành (bảng quyền quyen.csv)
   python -m bokin_karaoke cong-doan <thư mục dự án> [...] --ra cong_doan.csv [--nguoi ma] [--cach M1] [--thu-tu 1]
   xuat ... --cong xem-thu|giao|phat-hanh, lo them ... --cong ...: chỉ dựng khi qua cổng (lô xét lại lúc chạy)
+  K8, đợt đo (3 bài thử, ít nhất 5 bài giữ riêng, không bài nào ở cả hai nhóm):
+  python -m bokin_karaoke bo-thu mau <danh-sach.csv mới>          mẫu danh sách bài
+  python -m bokin_karaoke bo-thu kiem <danh-sach.csv> [--ra <thư mục mới>] [--loai-tru <dự án> ...]   kiểm tệp, trùng, quyền
+  python -m bokin_karaoke bo-thu nhap <danh-sach.csv> <thư mục làm việc mới>   mỗi lần hát: <mã>-may (M1), <mã>-chuan (gõ tay)
+  python -m bokin_karaoke bo-thu khoa <thư mục làm việc> --nguoi "Tên" [--cach M1,duoi]   khóa cấu hình sau 3 bài thử
+  python -m bokin_karaoke bo-thu do <thư mục làm việc> --ra <thư mục mới> [--cach M1,duoi,ban-sua]   sai số so với mốc gõ tay
 """
 
 from __future__ import annotations
@@ -755,6 +761,49 @@ def cmd_lo_thu(a) -> int:
     return 0 if r["tom_tat"]["dat"] else 1
 
 
+def cmd_bo_thu(a) -> int:
+    from .trials import accuracy, setlist
+    args = a.args
+    need = {"mau": 1, "kiem": 1, "nhap": 2, "khoa": 1, "do": 1}[a.lenh]
+    if len(args) != need:
+        print(f"bo-thu {a.lenh} cần {need} đường dẫn", file=sys.stderr)
+        return 2
+    excl = [Path(x) for x in a.loai_tru or []]
+    ledger = Path(a.quyen) if a.quyen else None
+    try:
+        if a.lenh == "mau":
+            f = Path(args[0])
+            if f.exists():
+                print(f"đã có {f}: không ghi đè", file=sys.stderr)
+                return 2
+            f.write_bytes(setlist.template().encode("utf-8"))
+            _print({"file": str(f), "columns": list(setlist.COLUMNS)})
+            return 0
+        if a.lenh == "kiem":
+            res = setlist.check(Path(args[0]), ledger=ledger, exclude=excl)
+            if a.ra:
+                setlist.write_check(res, Path(a.ra))
+            _print({k: res[k] for k in ("ok", "errors", "warnings", "counts")} | ({"folder": a.ra} if a.ra else {}))
+            return 0 if res["ok"] else 2
+        if a.lenh == "nhap":
+            _print(setlist.make_projects(Path(args[0]), Path(args[1]), ledger=ledger, exclude=excl,
+                                         template_name=a.mau or "moon-v1", log=_log))
+            return 0
+        if a.lenh == "khoa":
+            r = setlist.lock_config(Path(args[0]), a.nguoi or "", methods=(a.cach or "M1").split(","), note=a.ghi_chu or "")
+            _print({k: r[k] for k in ("file", "by", "at", "methods", "pilot")} | {"config": r["config"]["sha256"]})
+            return 0
+        if not a.ra:
+            print("bo-thu do cần --ra <thư mục mới>", file=sys.stderr)
+            return 2
+        r = accuracy.run(Path(args[0]), Path(a.ra), methods=(a.cach or "M1").split(","), log=_log)
+        _print({k: r[k] for k in ("folder", "methods", "measured_songs", "songs", "skipped")} | {"config": r["config"]["text"]})
+        return 0
+    except (setlist.SetError, accuracy.AccuracyError, OSError) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="bokin_karaoke", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -995,6 +1044,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--cach", help="cách làm (mặc định theo đề xuất đã nhận: M1, M1+duoi, lai:...)")
     s.add_argument("--thu-tu", type=int, help="thứ tự giao bài")
     s.set_defaults(fn=cmd_cong_doan)
+    s = sub.add_parser("bo-thu", help="đợt đo K8: mau, kiem, nhap, khoa, do")
+    s.add_argument("lenh", choices=("mau", "kiem", "nhap", "khoa", "do"))
+    s.add_argument("args", nargs="*", help="danh-sach.csv (mau, kiem, nhap), rồi thư mục làm việc (nhap, khoa, do)")
+    s.add_argument("--ra", help="kiem, do: thư mục mới cho báo cáo")
+    s.add_argument("--quyen", help="kiem, nhap: bảng quyền (mặc định: quyen.csv cạnh danh sách)")
+    s.add_argument("--loai-tru", action="append", help="kiem, nhap: dự án không được có trong đợt (bài đã duyệt)")
+    s.add_argument("--mau", help="nhap: mẫu video (mặc định moon-v1)")
+    s.add_argument("--nguoi", help="khoa: người khóa cấu hình")
+    s.add_argument("--cach", help="khoa, do: các cách đo, cách nhau bằng dấu phẩy (M1, duoi; do thêm ban-sua)")
+    s.add_argument("--ghi-chu", help="khoa: ghi chú")
+    s.set_defaults(fn=cmd_bo_thu)
     s = sub.add_parser("dong-goi", help="kiểm giấy phép rồi đóng gói app thành tệp zip")
     s.add_argument("folder")
     s.set_defaults(fn=cmd_dong_goi)

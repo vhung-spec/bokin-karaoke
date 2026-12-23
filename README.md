@@ -11,7 +11,8 @@ nhập; lệnh `doi-soat`; xem `docs/can-tu-dong.md` mục K6. Một bài thật
 chờ người nghe. **K7** (0.6.0): duyệt theo câu (Đúng / Chữ chạy sớm / Chữ chạy muộn / Chưa rõ; nhích cả câu 20, 50
 ms; giữ bản cũ; sửa câu nào chỉ câu đó phải nghe lại), dò phách của nhạc đệm cho chấm báo vào (máy dò thì phải nghe
 kiểm; thiếu thì gõ tay 3 phách), ba cổng giao theo bảng quyền `quyen.csv`, thời gian từng công đoạn (`cong_doan.csv`).
-Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
+**K8** (0.6.1, phần làm trước khi có bài): đợt đo 3 bài thử + ít nhất 5 bài giữ riêng (lệnh `bo-thu`), chưa đo trên bài
+thật. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
 
 ## Màn biên tập (dùng hằng ngày)
 
@@ -303,6 +304,39 @@ Mọi việc trên màn biên tập đều có lệnh tương ứng; trang, lệ
   .venv/bin/python -m bokin_karaoke cong-doan "Du an/Bai 1" "Du an/Bai 2" --ra "Bao cao/cong-doan.csv" --nguoi NV01
   ```
 
+## Đợt đo (K8)
+
+Đo các cách làm mốc so với mốc người gõ bằng tai, trên 3 bài thử và ít nhất 5 bài giữ riêng (không bài nào ở cả hai
+nhóm). Hướng dẫn từng bước cho người thử: `docs/dot-do.md`. Tóm tắt:
+
+```bash
+.venv/bin/python -m bokin_karaoke bo-thu mau "Dot do/danh-sach.csv"
+```
+
+```bash
+.venv/bin/python -m bokin_karaoke bo-thu kiem "Dot do/danh-sach.csv" --ra "Dot do/kiem-1"
+```
+
+```bash
+.venv/bin/python -m bokin_karaoke bo-thu nhap "Dot do/danh-sach.csv" "Dot do/lam"
+```
+
+Người gõ mốc chuẩn trong các dự án `<mã>-chuan` (màn biên tập, khóa tiếng chắc chắn); sau 3 bài thử:
+
+```bash
+.venv/bin/python -m bokin_karaoke bo-thu khoa "Dot do/lam" --nguoi "Tên" --cach M1,duoi
+```
+
+```bash
+.venv/bin/python -m bokin_karaoke bo-thu do "Dot do/lam" --ra "Dot do/do-1" --cach M1,duoi,ban-sua
+```
+
+`kiem` báo thiếu tệp, tệp hỏng, cùng bài ở hai nhóm (cùng mã, cùng tệp hay cùng tiếng sau giải mã, lời trùng), số bài
+mỗi nhóm, quyền (chưa có dòng quyền: chỉ xem thử nội bộ). `nhap` từ chối khi còn lỗi, không ghi gì cạnh tệp nguồn.
+`do` ghi sai số có dấu, trung vị, P90, P95 tuyệt đối theo bài và trung bình đều theo bài (nhóm, giọng, nhóm khó),
+"chưa đo" khi chưa có mốc gõ tay; phần người (nghe, câu còn phải nghe, cổng, thời gian) ở bảng riêng. Bài thử tổng hợp
+cho lệnh này: `bokin_karaoke/testing/trial_set.py`.
+
 ## Bài thật
 
 Bản duyệt hiện có của bài thử thật chỉ có bản **có giọng**. Cần xuất **nhạc đệm không giọng** từ dự án phối nhạc
@@ -360,6 +394,9 @@ mục kiểm, mỗi tiếng một đầu một đuôi, neo mỗi tiếng một l
 `tests/test_k7.py` (phách của bài tổng hợp, không phách trong tiếng ồn; sửa một câu chỉ mở lại câu đó, đổi nền giữ
 duyệt, đổi nhạc đệm mở lại cả bài, bản duyệt cũ; bốn kết quả nghe; nhích câu; giữ bản cũ; ba cổng với bảng quyền,
 quyền hết hạn khi lô đang chờ; mô hình chờ kiểm giấy phép; lệnh, trang, lô cùng quyết định; thời gian từng công đoạn),
+`tests/test_k8.py` (đợt đo trên 8 bài tổng hợp: thiếu tệp thì không nhập gì, cùng bài ở hai nhóm theo mã, tệp, tiếng
+sau giải mã, lời; bài loại trừ; số bài mỗi nhóm; chưa có quyền chỉ xem thử; sửa một câu chỉ mở lại câu đó; sai số có
+dấu, trung vị, P95 khớp tính tay, "chưa đo" khi chưa có mốc; khóa cấu hình; dự án chuẩn có mốc máy không dùng),
 `tests/test_separate.py` (giọng = bản có giọng trừ nhạc đệm, đúng từng mẫu; bản đã master, lệch mẫu,
 nhạc bị nén, bản mã hóa lại thì từ chối). Gồm bộ mẫu Bến đò trăng (13 bài thử của
 bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:

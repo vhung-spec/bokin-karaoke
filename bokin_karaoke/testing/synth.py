@@ -354,20 +354,25 @@ def _suno_words(timed: list[dict], lines: list[dict], rng: np.random.Generator) 
     return out, faults
 
 
-def make(folder: Path, seconds: int | None = None, seed: int = 7, variant: int = 1, spoken: bool = False) -> dict:
+def make(folder: Path, seconds: int | None = None, seed: int = 7, variant: int = 1, spoken: bool = False,
+         lyrics: str | None = None, title: str | None = None, intro_bars: int = 8, lean: bool = False) -> dict:
     """Write the test song. seconds: keep only the lines that end before this (a short version for quick tests).
     variant 2: another song (other words, shorter). spoken: the voice says each syllable (espeak-ng) instead of a
-    tone, for trying aligners that listen for words."""
+    tone, for trying aligners that listen for words. lyrics, title: other words (made up for a test). lean: only the
+    backing, the voiced mix, the voice, the words and the answer (not the older mix, the other take, the longer backing)."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
-    title, project_id, song_lyrics = VARIANTS[variant]
+    title0, project_id, song_lyrics = VARIANTS[variant]
+    if lyrics is not None:
+        song_lyrics, project_id = lyrics, f"{project_id}-{seed}"
+    title = title or title0
     parsed = parse_lyrics(song_lyrics)
     p = new_project(title, project_id=project_id, key_label="La thứ")
     p["lyrics_raw"] = song_lyrics
     p["lines"], p["sections"] = lines_from_lyrics(parsed)
     chorus = {sec["id"] for sec in p["sections"] if "Điệp" in sec["label"]}
-    timed, info = plan_times(p["lines"], seed)
+    timed, info = plan_times(p["lines"], seed, intro_bars)
     for t, line in zip(timed, p["lines"]):
         t["chorus"] = line.get("section_id") in chorus
     if seconds:
@@ -392,16 +397,18 @@ def make(folder: Path, seconds: int | None = None, seed: int = 7, variant: int =
     g = 0.89 / peak
     _write_wav(folder / "dem.wav", backing * g)
     _write_wav(folder / "co-giong.wav", mix * g)
-    _write_wav(folder / "co-giong-cu.wav", old_mix * g)
+    if not lean:
+        _write_wav(folder / "co-giong-cu.wav", old_mix * g)
     _write_wav(folder / "giong.wav", np.repeat(voice[:, None] * 0.9 * g, 2, axis=1))
     # another take: the same words, each line a little early or late
     shift = {t["id"]: int(rng.integers(-180, 181)) for t in timed}
-    other = _voice(total_ms, timed, np.random.default_rng(seed + 2), shift, spoken=said)
-    _write_wav(folder / "giong-lan-khac.wav", np.repeat(other[:, None] * 0.9 * g, 2, axis=1))
+    if not lean:
+        other = _voice(total_ms, timed, np.random.default_rng(seed + 2), shift, spoken=said)
+        _write_wav(folder / "giong-lan-khac.wav", np.repeat(other[:, None] * 0.9 * g, 2, axis=1))
     # 4 s more interlude after the first section change that falls inside the song
     sec2 = next((s["start_ms"] for s in info["sections"][1:] if s["start_ms"] < total_ms - 6000), None)
     splice_at = None
-    if sec2:
+    if sec2 and not lean:
         splice_at = int(round(sec2 - 2 * BAR_MS))  # inside the gap before section 2, on a bar line
         cut = int(splice_at * RATE / 1000)
         bar_n = int(round(BAR_MS * RATE / 1000))

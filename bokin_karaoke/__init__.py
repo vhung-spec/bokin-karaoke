@@ -10,4 +10,4 @@ Packages:
   api        the local FastAPI service (127.0.0.1 only) and the editor page in web/
 """
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"

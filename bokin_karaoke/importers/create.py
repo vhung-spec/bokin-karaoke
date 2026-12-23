@@ -107,10 +107,14 @@ def create_project(folder: Path, *, title: str, backing: Path | None = None, lyr
                    key_label: str = "", genre_label: str = "BOLERO", template: str = "moon-v1", offset_ms: int = 0,
                    anchors=None, trust: str = "take", release: Path | None = None, project_id: str | None = None,
                    backing_approved: bool | None = None, changes=None, sung_lyrics: Path | None = None,
-                   split_voice: bool = True) -> tuple[dict, dict]:
+                   split_voice: bool = True, song: dict | None = None,
+                   known_sync: dict | None = None) -> tuple[dict, dict]:
     """sung_lyrics: the respelled lyrics Suno sang from, when the times follow them (see import_timing).
     split_voice: with a voiced mix and the backing but no voice of its own, the voice is the mix minus the backing when
-    the mix is exactly the two added (media.separate), written to giong-tach.flac in the project."""
+    the mix is exactly the two added (media.separate), written to giong-tach.flac in the project.
+    song: song_id, arrangement_id, recording_id... of the project (the rights ledger finds the song by them).
+    known_sync: the p["sync"] of another project made from the same files: a pair whose two hashes are the same here is
+    taken as it was checked there instead of being checked again."""
     folder = Path(folder)
     if inside_release(folder):
         raise CreateError("không tạo dự án trong thư mục bản duyệt (bản duyệt chỉ đọc): chọn thư mục khác")
@@ -119,6 +123,8 @@ def create_project(folder: Path, *, title: str, backing: Path | None = None, lyr
     report: dict = {"warnings": [], "notes": []}
     p = model.new_project(title, project_id=project_id, key_label=key_label, template=template)
     p["genre_label"] = genre_label
+    if song:
+        p["song"].update({k: v for k, v in song.items() if k in p["song"] and v})
     if release:
         info = read_release(release)
         report["release"] = {k: info[k] for k in ("project_id", "release_id", "state", "title", "notes", "problems",
@@ -168,7 +174,13 @@ def create_project(folder: Path, *, title: str, backing: Path | None = None, lyr
         db, dm = p["assets"]["backing"].get("duration_ms"), p["assets"]["mix"].get("duration_ms")
         if db and dm and abs(db - dm) > 50:
             report["warnings"].append(f"bản có giọng dài {dm} ms, nhạc đệm {db} ms: kiểm hai bản cùng gốc thời gian")
-    for role, rec in check_sync(p, folder).items():
+    reused = {}
+    for role, rec in (known_sync or {}).items():
+        c, me, other = rec.get("check") or {}, p["assets"].get(role), p["assets"].get(rec.get("against"))
+        if me and other and c.get("other_sha256") == me.get("sha256") and c.get("ref_sha256") == other.get("sha256"):
+            p.setdefault("sync", {})[role] = reused[role] = rec
+    todo = tuple(r for r in ("mix", "vocal_guide", "backing") if r not in reused)
+    for role, rec in {**reused, **check_sync(p, folder, todo)}.items():
         c = rec["check"]
         names = {"mix": "bản có giọng", "vocal_guide": "giọng tham chiếu", "backing": "nhạc đệm"}
         what = f"{names[role]} so với {names[rec['against']]}"
