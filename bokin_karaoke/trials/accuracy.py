@@ -56,8 +56,8 @@ SUM_FIELDS = ("tap", "theo", "gia_tri", "cach", "bien", "so_bai", "bai_da_do", "
               "ghi_chu")
 PAIR_FIELDS = ("tap", "lan_hat", "cach_a", "cach_b", "bien", "moc_so_duoc", "b_tot_hon", "b_kem_hon", "bang",
                "trung_vi_chenh_tuyet_doi_ms")
-PEOPLE_FIELDS = ("tap", "lan_hat", "giong", "nguoi_nghe", "cau", "cau_can_nghe", "cau_con_lai", "cau_danh_dau_mo",
-                 "xem_thu", "giao", "phat_hanh", "ly_do_chua_giao")
+PEOPLE_FIELDS = ("tap", "lan_hat", "giong", "nguoi_sua", "cach_giao", "cach_thuc_te", "nguoi_nghe", "cau", "cau_can_nghe",
+                 "cau_con_lai", "cau_danh_dau_mo", "xem_thu", "giao", "phat_hanh", "ly_do_chua_giao")
 NOT_MEASURED = "chưa đo"
 
 
@@ -349,7 +349,8 @@ def _people_rows(work: Path, s: dict) -> tuple[list[dict], list[dict]]:
         ev = G.evaluate(folder, p)
         g = ev["gates"]
         people.append({"tap": row["split"], "lan_hat": row["recording_id"], "giong": S.VOICES.get(row.get("voice") or "", "?"),
-                       "nguoi_nghe": ev["listening"]["text"], "cau": ev["review"]["lines"],
+                       "nguoi_sua": row.get("operator") or "", "cach_giao": row.get("time_arm") or "",
+                       "cach_thuc_te": timelog.method_of(p), "nguoi_nghe": ev["listening"]["text"], "cau": ev["review"]["lines"],
                        "cau_can_nghe": ev["review"]["to_hear"], "cau_con_lai": ev["review"]["left"],
                        "cau_danh_dau_mo": ev["review"]["open_verdicts"],
                        **{k: "đạt" if g[k]["ok"] else "chưa" for k in ("xem_thu", "giao", "phat_hanh")},

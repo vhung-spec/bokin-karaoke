@@ -41,13 +41,16 @@ from ..core import rights as R
 from ..core.text import bare, match_form
 
 COLUMNS = ("recording_id", "song_id", "split", "arrangement_id", "title", "voice", "style", "difficulty", "backing", "mix",
-           "vocal", "lyrics", "suno_words", "sung_lyrics", "gold", "gold_by", "operator", "order", "note")
+           "vocal", "lyrics", "suno_words", "sung_lyrics", "gold", "gold_by", "operator", "time_arm", "order", "note")
 REQUIRED_COLUMNS = ("recording_id", "song_id", "split", "voice", "backing", "lyrics")
 FILES = {"backing": "nhạc đệm", "mix": "bản có giọng", "vocal": "giọng riêng", "lyrics": "lời duyệt",
          "suno_words": "mốc từng chữ của Suno", "sung_lyrics": "lời đổi chữ đã đưa Suno", "gold": "mốc chuẩn gõ tay"}
 AUDIO = ("backing", "mix", "vocal")
 SPLITS = {"pilot": "bài thử", "holdout": "bài giữ riêng"}
 VOICES = {"nam": "nam", "nu": "nữ", "song-ca": "song ca", "khac": "khác"}
+# how the operator works on the song while the time is recorded (the 30% comparison of the review's K8):
+ARMS = {"M1": "đối chứng: sửa từ mốc Suno bằng tai, không nhận đề xuất máy",
+        "moi": "cách mới: nhận đề xuất theo cấu hình đã khóa, rồi duyệt theo câu"}
 PILOT_N = 3
 HOLDOUT_MIN = 5
 SAME_LYRICS = 0.6   # share of the shorter lyrics' three-syllable runs found in the other: the same song
@@ -70,10 +73,12 @@ class SetError(ValueError):
 def template() -> str:
     """The empty list with one example row of made-up codes (paths relative to the list's folder)"""
     buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\n")
-    w.writerow(COLUMNS)
-    w.writerow(["R01", "S01", "pilot", "", "", "nu", "ngân dài", "vào nhanh", "nguon/R01/dem.wav", "nguon/R01/co-giong.wav",
-                "", "nguon/R01/loi.txt", "nguon/R01/suno-words.json", "", "", "Người gõ A", "Người sửa B", "1", ""])
+    w = csv.DictWriter(buf, fieldnames=list(COLUMNS), lineterminator="\n")
+    w.writeheader()
+    w.writerow({c: "" for c in COLUMNS} | {
+        "recording_id": "R01", "song_id": "S01", "split": "pilot", "voice": "nu", "style": "ngân dài", "difficulty": "vào nhanh",
+        "backing": "nguon/R01/dem.wav", "mix": "nguon/R01/co-giong.wav", "lyrics": "nguon/R01/loi.txt",
+        "suno_words": "nguon/R01/suno-words.json", "gold_by": "NV01", "operator": "NV02", "time_arm": "M1", "order": "1"})
     return "\ufeff" + buf.getvalue()
 
 
@@ -187,20 +192,21 @@ def _rights(rows: list[dict], song_id: str, arrangement: str, backing_sha: str |
     return "đủ quyền làm bản giao (phát hành xét riêng ở cổng)", None
 
 
-def _gold_info(path: Path, lyrics: list[dict], split: str) -> tuple[dict, list[str], list[str]]:
-    """A gold given in the list: a frozen gold file (chot-chuan), or a project whose locked syllables are the answer"""
+def _gold_info(path: Path, lyrics: list[dict], split: str) -> tuple[dict, list[tuple[str, str, str]]]:
+    """A gold given in the list: a frozen gold file (chot-chuan), or a project whose locked syllables are the answer.
+    The notes are (level, code, text)."""
     from ..aligners.bench import BenchError, load_gold
-    errs, warns = [], []
+    notes: list[tuple[str, str, str]] = []
     if path.is_dir() and not (path / "chuan").is_dir() and (path / "project.json").is_file():
         path = path / "project.json"  # a project whose locked syllables are the answer
     try:
         g = load_gold(path)
     except (BenchError, OSError, ValueError, KeyError) as e:
-        return {}, [f"mốc chuẩn đọc không được: {e}"], []
+        return {}, [("error", "gold_unreadable", f"mốc chuẩn đọc không được: {e}")]
     want = {t["id"]: t["text"] for t in lyrics}
     bad = [t["id"] for t in g["tokens"] if want.get(t["id"]) != t["text"]]
     if bad:
-        errs.append(f"mốc chuẩn không khớp lời duyệt ở {len(bad)} tiếng (đầu tiên {bad[0]})")
+        notes.append(("error", "gold_lyrics", f"mốc chuẩn không khớp lời duyệt ở {len(bad)} tiếng (đầu tiên {bad[0]})"))
     src = path if path.is_file() else None
     raw = {}
     if src is not None and src.suffix.lower() == ".json":
@@ -211,15 +217,17 @@ def _gold_info(path: Path, lyrics: list[dict], split: str) -> tuple[dict, list[s
     kinds = {i.get("kind") for i in raw.get("imports") or []} if raw.get("lines") else set()
     if "suno-words" in kinds or raw.get("proposals_applied") or any(
             t.get("source") == "ai" for line in raw.get("lines") or [] for t in line.get("tokens", [])):
-        msg = "mốc chuẩn lấy từ dự án đã nhập mốc Suno hoặc nhận đề xuất máy: không phải chuẩn độc lập"
-        (errs if split == "holdout" else warns).append(msg)
+        notes.append(("error" if split == "holdout" else "warning", "gold_machine",
+                      "mốc chuẩn lấy từ dự án đã nhập mốc Suno hoặc nhận đề xuất máy: không phải chuẩn độc lập"))
     elif kinds:
-        warns.append(f"dự án mốc chuẩn có mốc nhập từ tệp ({', '.join(sorted(k for k in kinds if k))}): kiểm đó là mốc người gõ")
+        names = ", ".join(sorted(k for k in kinds if k))
+        notes.append(("warning", "gold_imported", f"dự án mốc chuẩn có mốc nhập từ tệp ({names}): kiểm đó là mốc người gõ"))
     elif g.get("kind") == "bokin-karaoke-gold" and "lines" not in raw and split == "holdout":
-        warns.append("mốc chuẩn chốt từ một dự án khác: chỉ dùng khi người gõ từ đầu, không sửa từ mốc máy")
+        notes.append(("warning", "gold_frozen",
+                      "mốc chuẩn chốt từ một dự án khác: chỉ dùng khi người gõ từ đầu, không sửa từ mốc máy"))
     info = {"file": str(path), "sha256": g.get("sha256"), "tokens": len(g["tokens"]),
             "unclear": len(g.get("unclear_ids") or []), "by": g.get("by")}
-    return info, errs, warns
+    return info, notes
 
 
 def _excluded(paths: list[Path]) -> list[dict]:
@@ -265,44 +273,55 @@ def check(manifest: Path, *, ledger: Path | None = None, exclude: list[Path] | t
     for r in rows:
         rid = r["recording_id"] or "?"
         here = f"dòng {r['_line']} ({rid})"
-        errs, warns = [], []
+        errs, warns, notes = [], [], []
+
+        def err(code, text, col=None, errs=errs, notes=notes):
+            errs.append(text)
+            notes.append({"level": "error", "code": code, "text": text, "col": col})
+
+        def warn(code, text, col=None, warns=warns, notes=notes):
+            warns.append(text)
+            notes.append({"level": "warning", "code": code, "text": text, "col": col})
         for c in ("recording_id", "song_id"):
             if not ID_RE.fullmatch(r[c]):
-                errs.append(f"{c} {r[c]!r}: cần mã ngắn chỉ gồm chữ không dấu, số, . _ - (không dùng tên bài, đường dẫn)")
+                err("id", f"{c} {r[c]!r}: cần mã ngắn chỉ gồm chữ không dấu, số, . _ - (không dùng tên bài, đường dẫn)", c)
         if r["arrangement_id"] and not ID_RE.fullmatch(r["arrangement_id"]):
-            errs.append(f"arrangement_id {r['arrangement_id']!r}: cần mã ngắn như song_id")
+            err("id", f"arrangement_id {r['arrangement_id']!r}: cần mã ngắn như song_id", "arrangement_id")
         if r["split"] not in SPLITS:
-            errs.append(f"split {r['split']!r}: ghi pilot (bài thử) hoặc holdout (bài giữ riêng)")
+            err("split", f"split {r['split']!r}: ghi pilot (bài thử) hoặc holdout (bài giữ riêng)", "split")
         voice = _voice(r["voice"])
         if voice is None:
-            errs.append(f"voice {r['voice']!r}: ghi nam, nu, song-ca hoặc khac")
+            err("voice", f"voice {r['voice']!r}: ghi nam, nu, song-ca hoặc khac", "voice")
+        if r["time_arm"] and r["time_arm"] not in ARMS:
+            err("time_arm", f"time_arm {r['time_arm']!r}: ghi M1 (đối chứng) hoặc moi (cách mới), hoặc để trống", "time_arm")
         files: dict[str, dict] = {}
         for col, name in FILES.items():
             v = r[col]
             if not v:
                 if col in ("backing", "lyrics"):
-                    errs.append(f"thiếu {name} (cột {col})")
+                    err("file_empty", f"thiếu {name} (cột {col})", col)
                 elif col == "mix" and not r["vocal"]:
-                    warns.append("không có bản có giọng hoặc giọng riêng: không nghe kiểm, không tách giọng, không đo đuôi")
+                    warn("no_voice", "không có bản có giọng hoặc giọng riêng: không nghe kiểm, không tách giọng, không đo đuôi",
+                         col)
                 elif col == "suno_words":
-                    warns.append("không có mốc Suno: không đo được M1 (chỉ gõ tay)")
+                    warn("no_suno", "không có mốc Suno: không đo được M1 (chỉ gõ tay)", col)
                 continue
             if URL_RE.search(v):
-                errs.append(f"{col}: ghi đường dẫn tệp trên máy, không ghi địa chỉ mạng hay mã truy cập")
+                err("url", f"{col}: ghi đường dẫn tệp trên máy, không ghi địa chỉ mạng hay mã truy cập", col)
                 continue
             f = _resolve(base, v)
             if not (f.is_file() or (col == "gold" and f.is_dir())):
-                errs.append(f"không thấy tệp {name} (cột {col}): {v}")
+                err("file_missing", f"không thấy tệp {name} (cột {col}): {v}", col)
                 continue
             rec = {"path": str(f.resolve()), "name": f.name}
             if col in AUDIO:
                 try:
                     d = _audio(f)
                 except (MediaError, OSError) as e:
-                    errs.append(f"{name} đọc không được ({f.name}): {e}")
+                    err("audio_bad", f"{name} đọc không được ({f.name}): {e}", col)
                     continue
                 if d is None:
-                    errs.append(f"{name} ({f.name}) không có tiếng")
+                    err("audio_bad", f"{name} ({f.name}) không có tiếng", col)
                     continue
                 rec.update(d)
             elif f.is_file():
@@ -319,52 +338,62 @@ def check(manifest: Path, *, ledger: Path | None = None, exclude: list[Path] | t
                 lyric_tokens = [{"id": t["id"], "text": t["text"]} for _, t in model.all_tokens(p)]
                 lines = [[x for x in (match_form(t["text"]) for t in line["tokens"]) if x] for line in p["lines"]]
             except (CreateError, model.ProjectError, ValueError) as e:
-                errs.append(f"lời đọc không được: {e}")
+                err("lyrics_bad", f"lời đọc không được: {e}", "lyrics")
             if not any(lines):
                 if not errs or not errs[-1].startswith("lời đọc"):
-                    errs.append("lời không có tiếng nào")
+                    err("lyrics_bad", "lời không có tiếng nào", "lyrics")
             else:
                 odd, some = respelled.looks_respelled([t["text"] for t in lyric_tokens])
                 if odd:
-                    warns.append("lời có vẻ là lời đã đổi chữ cho Suno (" + ", ".join(repr(x) for x in some[:3]) +
-                                 "): cột lyrics là lời hiện trên video, lời đổi chữ ghi ở sung_lyrics")
+                    warn("respelled", "lời có vẻ là lời đã đổi chữ cho Suno (" + ", ".join(repr(x) for x in some[:3]) +
+                         "): cột lyrics là lời hiện trên video, lời đổi chữ ghi ở sung_lyrics", "lyrics")
                 flat = "\n".join(" ".join(ln) for ln in lines)
                 lyric = {"lines": len(lines), "tokens": len(lyric_tokens),
                          "sha256": hashlib.sha256(flat.encode("utf-8")).hexdigest()}
         private.append({"runs": runs(lines)})
         if "suno_words" in files and tm.detect_kind(Path(files["suno_words"]["path"])) != "suno-words":
-            errs.append("suno_words không phải tệp mốc từng chữ của Suno (.json có words/aligned_words)")
+            err("suno_kind", "suno_words không phải tệp mốc từng chữ của Suno (.json có words/aligned_words)", "suno_words")
         if "sung_lyrics" in files and "suno_words" not in files:
-            warns.append("có lời đổi chữ mà không có mốc Suno: lời đổi chữ không dùng tới")
+            warn("sung_unused", "có lời đổi chữ mà không có mốc Suno: lời đổi chữ không dùng tới", "sung_lyrics")
         if "backing" in files and "mix" in files:
             db, dm = files["backing"].get("duration_ms"), files["mix"].get("duration_ms")
             if db and dm and abs(db - dm) > 50:
-                warns.append(f"bản có giọng dài {dm} ms, nhạc đệm {db} ms: kiểm hai bản cùng gốc thời gian")
+                warn("length", f"bản có giọng dài {dm} ms, nhạc đệm {db} ms: kiểm hai bản cùng gốc thời gian", "mix")
             if files["backing"].get("sha256") == files["mix"].get("sha256"):
-                errs.append("nhạc đệm và bản có giọng là cùng một tệp")
+                err("backing_is_mix", "nhạc đệm và bản có giọng là cùng một tệp", "backing")
         gold = None
         if "gold" in files and lyric_tokens:
-            gold, ge, gw = _gold_info(Path(files["gold"]["path"]), lyric_tokens, r["split"])
-            errs += ge
-            warns += gw
+            gold, gnotes = _gold_info(Path(files["gold"]["path"]), lyric_tokens, r["split"])
+            for level, code, text in gnotes:
+                (err if level == "error" else warn)(code, text, "gold")
         if r["gold_by"] and r["operator"] and bare(r["gold_by"]) == bare(r["operator"]):
-            warns.append("người gõ mốc chuẩn cũng là người sửa mốc máy: chuẩn không độc lập với bản sửa")
+            warn("gold_by_operator", "người gõ mốc chuẩn cũng là người sửa mốc máy: chuẩn không độc lập với bản sửa", "gold_by")
         rights_text = "không đọc được bảng quyền" if ledger_error else None
         if rights_text is None:
             rights_text, rerr = _rights(ledger_rows, r["song_id"], r["arrangement_id"],
                                         (files.get("backing") or {}).get("sha256"), now)
             if rerr:
-                errs.append(rerr)
+                err("rights_denied", rerr)
         errors += [f"{here}: {m}" for m in errs]
         warnings += [f"{here}: {m}" for m in warns]
         out_rows.append({"line": r["_line"], "recording_id": r["recording_id"], "song_id": r["song_id"],
                          "split": r["split"], "arrangement_id": r["arrangement_id"], "title": r["title"],
                          "voice": voice, "style": _tags(r["style"]), "difficulty": _tags(r["difficulty"]),
-                         "gold_by": r["gold_by"], "operator": r["operator"], "order": r["order"], "note": r["note"],
+                         "gold_by": r["gold_by"], "operator": r["operator"], "time_arm": r["time_arm"],
+                         "order": r["order"], "note": r["note"],
                          "files": files, "lyrics": lyric, "gold": gold, "rights": rights_text,
-                         "errors": errs, "warnings": warns})
+                         "errors": errs, "warnings": warns, "notes": notes})
     excluded = _excluded(list(exclude))
-    _across(out_rows, private, errors, warnings, excluded)
+    across: list[dict] = []  # notes about several rows or the whole set: {level, code, text, rids}
+
+    def add(level, code, text, rids=()):
+        (errors if level == "error" else warnings).append(text)
+        across.append({"level": level, "code": code, "text": text, "rids": list(rids)})
+    for note in col_notes:
+        across.append({"level": "warning", "code": "column", "text": note, "rids": []})
+    if ledger_error:
+        across.append({"level": "error", "code": "ledger_bad", "text": errors[0], "rids": []})
+    _across(out_rows, private, add, excluded)
     counts = {}
     for s in SPLITS:
         mine = [x for x in out_rows if x["split"] == s]
@@ -378,39 +407,41 @@ def check(manifest: Path, *, ledger: Path | None = None, exclude: list[Path] | t
                      "preview_only": sum(x["rights"].startswith("chỉ xem thử") for x in mine)}
     n = counts["pilot"]["songs"]
     if n < PILOT_N:
-        errors.append(f"nhóm bài thử (pilot) cần {PILOT_N} bài, mới có {n}")
+        add("error", "pilot_count", f"nhóm bài thử (pilot) cần {PILOT_N} bài, mới có {n}")
     elif n > PILOT_N:
-        warnings.append(f"nhóm bài thử có {n} bài (kế hoạch: {PILOT_N}): bài thừa nên để sang nhóm giữ riêng")
+        add("warning", "pilot_count", f"nhóm bài thử có {n} bài (kế hoạch: {PILOT_N}): bài thừa nên để sang nhóm giữ riêng")
     n = counts["holdout"]["songs"]
     if n < HOLDOUT_MIN:
-        errors.append(f"nhóm bài giữ riêng (holdout) cần ít nhất {HOLDOUT_MIN} bài, mới có {n}")
+        add("error", "holdout_count", f"nhóm bài giữ riêng (holdout) cần ít nhất {HOLDOUT_MIN} bài, mới có {n}")
     hv = counts["holdout"]["voices"]
     for v in ("nam", "nu"):
         if not hv.get(v):
-            warnings.append(f"nhóm giữ riêng chưa có bài giọng {VOICES[v]}: chưa báo riêng được giọng này")
+            add("warning", "holdout_voice", f"nhóm giữ riêng chưa có bài giọng {VOICES[v]}: chưa báo riêng được giọng này")
     return {"kind": "bokin-karaoke-kiem-bo-thu", "ok": not errors, "errors": errors, "warnings": warnings,
-            "rows": out_rows, "counts": counts,
+            "rows": out_rows, "counts": counts, "notes": across,
             "manifest": {"file": manifest.name, "sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()},
             "ledger": str(ledger) if ledger else None, "excluded": [x["name"] for x in excluded],
             "app": __version__, "at": now.astimezone(dt.UTC).isoformat(timespec="seconds")}
 
 
-def _across(rows: list[dict], private: list[dict], errors: list[str], warnings: list[str], excluded: list[dict]) -> None:
+def _across(rows: list[dict], private: list[dict], add, excluded: list[dict]) -> None:
     """The rules between rows: one recording once, one song in one group, one file for one song"""
     def tag(x):
         return f"dòng {x['line']} ({x['recording_id']})"
     seen: dict[str, dict] = {}
     for x in rows:
         if x["recording_id"] in seen:
-            errors.append(f"{tag(x)}: recording_id trùng với {tag(seen[x['recording_id']])}")
+            add("error", "duplicate_id", f"{tag(x)}: recording_id trùng với {tag(seen[x['recording_id']])}",
+                [x["recording_id"]])
         seen.setdefault(x["recording_id"], x)
     by_song: dict[str, list[dict]] = {}
     for x in rows:
         by_song.setdefault(x["song_id"], []).append(x)
     for sid, xs in by_song.items():
         if len({x["split"] for x in xs}) > 1:
-            errors.append(f"ca khúc {sid} có ở cả nhóm bài thử và nhóm giữ riêng ({', '.join(tag(x) for x in xs)}): mọi "
-                          "bản phối, lần hát của một bài phải ở cùng một nhóm")
+            add("error", "both_groups", f"ca khúc {sid} có ở cả nhóm bài thử và nhóm giữ riêng "
+                f"({', '.join(tag(x) for x in xs)}): mọi bản phối, lần hát của một bài phải ở cùng một nhóm",
+                [x["recording_id"] for x in xs])
     by_hash: dict[str, list[tuple[dict, str]]] = {}
     for x in rows:
         for col in AUDIO + ("lyrics",):
@@ -427,38 +458,39 @@ def _across(rows: list[dict], private: list[dict], errors: list[str], warnings: 
         what = ", ".join(f"{tag(x)} {col}" for x, col in group)
         how = "cùng nội dung âm thanh" if key.startswith("sound") else "cùng tệp"
         if len({x["split"] for x, _ in group}) > 1:
-            msg = f"{how} ở hai nhóm ({what}): một bài chỉ ở một nhóm"
-            target = errors
+            msg, code = f"{how} ở hai nhóm ({what}): một bài chỉ ở một nhóm", "both_groups"
         elif len({x["song_id"] for x, _ in group}) > 1:
             if all(col == "lyrics" for _, col in group):
                 continue  # the lyric texts are compared below
-            msg = f"{how} cho hai mã ca khúc khác nhau ({what}): cùng bài thì dùng cùng song_id"
-            target = errors
+            msg, code = f"{how} cho hai mã ca khúc khác nhau ({what}): cùng bài thì dùng cùng song_id", "same_file_ids"
         elif any(col in ("mix", "vocal") for _, col in group) and len({x["recording_id"] for x, _ in group}) > 1:
-            msg = f"{how} cho hai lần hát ({what}): mỗi lần hát một dòng"
-            target = errors
+            msg, code = f"{how} cho hai lần hát ({what}): mỗi lần hát một dòng", "same_take"
         else:
             continue
         if msg not in said:
             said.add(msg)
-            target.append(msg)
+            add("error", code, msg, dict.fromkeys(x["recording_id"] for x, _ in group))
     for i, x in enumerate(rows):
         for j in range(i + 1, len(rows)):
             y = rows[j]
             share = overlap(private[i]["runs"], private[j]["runs"])
             if x["song_id"] == y["song_id"]:
                 if private[i]["runs"] and private[j]["runs"] and share < LIKE_LYRICS:
-                    warnings.append(f"{tag(x)} và {tag(y)} cùng song_id {x['song_id']} mà lời khác hẳn: kiểm mã")
+                    add("warning", "id_lyrics_differ", f"{tag(x)} và {tag(y)} cùng song_id {x['song_id']} mà lời khác "
+                        "hẳn: kiểm mã", (x["recording_id"], y["recording_id"]))
                 continue
             cross = x["split"] != y["split"]
             if share >= SAME_LYRICS:
                 msg = (f"{tag(x)} và {tag(y)}: lời trùng {share:.0%} (cùng bài, khác song_id)" +
                        (" ở hai nhóm: một bài chỉ ở một nhóm" if cross else ": cùng bài thì dùng cùng song_id"))
-                (errors if cross else warnings).append(msg)
+                add("error" if cross else "warning", "both_groups" if cross else "same_lyrics_ids", msg,
+                    (x["recording_id"], y["recording_id"]))
             elif share >= LIKE_LYRICS and cross:
-                warnings.append(f"{tag(x)} và {tag(y)}: lời giống {share:.0%} ở hai nhóm: nghe kiểm có phải cùng bài")
+                add("warning", "like_lyrics", f"{tag(x)} và {tag(y)}: lời giống {share:.0%} ở hai nhóm: nghe kiểm có "
+                    "phải cùng bài", (x["recording_id"], y["recording_id"]))
             if cross and x["title"] and y["title"] and bare(x["title"]) == bare(y["title"]):
-                warnings.append(f"{tag(x)} và {tag(y)}: cùng tên bài ở hai nhóm: kiểm có phải cùng bài")
+                add("warning", "same_title", f"{tag(x)} và {tag(y)}: cùng tên bài ở hai nhóm: kiểm có phải cùng bài",
+                    (x["recording_id"], y["recording_id"]))
     for x, pv in zip(rows, private):
         for ex in excluded:
             hs = {f.get(k) for f in x["files"].values() for k in ("sha256",) if f.get(k)}
@@ -470,8 +502,8 @@ def _across(rows: list[dict], private: list[dict], errors: list[str], warnings: 
                 why = f"lời trùng {overlap(pv['runs'], ex['runs']):.0%}"
             else:
                 continue
-            errors.append(f"{tag(x)}: trùng bài loại trừ '{ex['name']}' ({why}): bài đã qua mốc máy hoặc đã duyệt không "
-                          "dùng làm chuẩn độc lập")
+            add("error", "excluded", f"{tag(x)}: trùng bài loại trừ '{ex['name']}' ({why}): bài đã qua mốc máy hoặc đã "
+                "duyệt không dùng làm chuẩn độc lập", [x["recording_id"]])
 
 
 # --- written reports ----------------------------------------------------------------------------------------------------
@@ -569,7 +601,7 @@ def make_projects(manifest: Path, work: Path, *, ledger: Path | None = None, exc
                                project_id=f"k8-{x['recording_id']}-chuan", song=song, known_sync=pm.get("sync"))
                 chuan = f"{x['recording_id']}-chuan"
             made.append({**{k: x[k] for k in ("recording_id", "song_id", "split", "arrangement_id", "title", "voice",
-                                              "style", "difficulty", "gold_by", "operator", "order")},
+                                              "style", "difficulty", "gold_by", "operator", "time_arm", "order")},
                          "files": {k: {"name": v["name"], "sha256": v.get("sha256"), "sound_sha256": v.get("sound_sha256")}
                                    for k, v in x["files"].items()},
                          "may": f"{x['recording_id']}-may", "chuan": chuan, "gold": x["gold"],

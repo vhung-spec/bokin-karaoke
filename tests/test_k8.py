@@ -334,6 +334,9 @@ def test_error_against_tapped_marks_and_chua_do_without_them(work, trial_src, tm
     assert int(p1["b_tot_hon"]) + int(p1["b_kem_hon"]) + int(p1["bang"]) == int(p1["moc_so_duoc"])
     people = read_csv(tmp_path / "do-1" / "nguoi.csv")
     assert {x["nguoi_nghe"] for x in people} == {"chờ người nghe duyệt"}  # listening is not graded here
+    # the time plan beside what was done (no proposal taken yet: M1 everywhere)
+    assert [(x["lan_hat"], x["nguoi_sua"], x["cach_giao"], x["cach_thuc_te"]) for x in people][:3] == [
+        ("R01", "NV-A", "", "M1"), ("R02", "NV-B", "", "M1"), ("R03", "NV-A", "", "M1")]
     report = (tmp_path / "do-1" / "bao-cao.md").read_text(encoding="utf-8")
     assert "## Phần máy đo" in report and "## Phần cần người" in report
     with pytest.raises(S.SetError, match="không ghi đè"):
@@ -382,3 +385,238 @@ def test_the_command_line(trial_src, tmp_path):
     assert json.loads(r.stdout)["ok"] and (tmp_path / "kiem" / "kiem.json").is_file()
     r = run_cli("bo-thu", "kiem", tmp_path / "danh-sach.csv", check=False)  # the template's example files are not there
     assert r.returncode == 2 and "không thấy tệp nhạc đệm" in r.stdout
+
+
+# --- ready to start? (bo-thu san-sang: read only) -------------------------------------------------------------------------
+
+def snapshot(*roots: Path) -> dict:
+    """Every file and folder under the roots: kind, size, time, bytes' hash"""
+    import hashlib
+    out = {}
+    for root in roots:
+        for f in sorted(Path(root).rglob("*")):
+            st = f.lstat()
+            out[str(f)] = (f.is_dir(), st.st_size, st.st_mtime_ns,
+                           None if f.is_dir() else hashlib.sha256(f.read_bytes()).hexdigest())
+    return out
+
+
+def ready_ro(source: Path, *watched: Path, **kw) -> dict:
+    """The readiness answer, checking that nothing under the watched folders changed while it was made"""
+    from bokin_karaoke.trials import readiness as RD
+    before = snapshot(*watched)
+    r = RD.ready(source, **kw)
+    assert snapshot(*watched) == before, "bo-thu san-sang changed a file"
+    return r
+
+
+def list_elsewhere(src: Path, dest: Path, change=None) -> Path:
+    """The made set's list in another folder (absolute paths to the same sources), changed by `change`"""
+    rows = rows_of(src)
+    for r in rows:
+        for col in ("backing", "mix", "vocal", "lyrics", "suno_words", "sung_lyrics", "gold"):
+            if r.get(col):
+                r[col] = str((src / r[col]).resolve())
+    if change:
+        change({r["recording_id"]: r for r in rows})
+    dest.mkdir(parents=True, exist_ok=True)
+    return write_list(dest, "danh-sach.csv", rows)
+
+
+def items_by(r: dict) -> dict:
+    return {(i["ma"], i["muc"]): i for i in r["items"]}
+
+
+def to_fix(r: dict) -> dict:
+    out: dict[str, set] = {}
+    for i in r["items"]:
+        if i["trang_thai"] == "loi":
+            out.setdefault(i["ma"], set()).add(i["muc"])
+    return out
+
+
+def test_ready_for_the_trial_machine_and_what_people_confirm(trial_src, tmp_path):
+    from bokin_karaoke.testing.trial_set import answer_all, write_rights
+    from bokin_karaoke.trials import readiness as RD
+    d = tmp_path / "dot"
+    lst = list_elsewhere(trial_src, d)
+    r = ready_ro(lst, trial_src, d)
+    assert r["stage"] == "truoc-khi-nhap" and not r["ready"]
+    # no rights ledger: every song is stopped by the machine, with the line to add
+    assert r["verdict"] == "CHƯA ĐỦ: 9 việc máy kiểm phải sửa, 0 mục người trả lời không, 29 mục chờ người xác nhận"
+    by = items_by(r)
+    assert by[("R03", "quyen")]["trang_thai"] == "loi" and "song_id = S03" in by[("R03", "quyen")]["cach_xu_ly"]
+    assert by[("*", "bang_quyen")]["trang_thai"] == "loi"
+    assert by[("*", "nhom")]["noi_dung"] == "3 bài thử, 5 bài giữ riêng"
+    assert by[("R01", "moc_chuan")]["trang_thai"] == "dat" and "NV-C gõ bằng tai trong R01-chuan" in by[("R01", "moc_chuan")]["noi_dung"]
+    assert by[("*", "ke_hoach_thoi_gian")]["noi_dung"] == "đối chứng M1: 2 bài, cách mới: 3 bài"
+    assert by[("*", "ffmpeg")]["trang_thai"] == "dat" and by[("*", "o_dia")]["trang_thai"] == "dat"
+    # what the machine cannot tell is a person's, and waits for them
+    people = [i for i in r["items"] if i["ai"] == "nguoi"]
+    assert {i["muc"] for i in people} == set(RD.HUMAN_SONG) | set(RD.HUMAN_SET) and len(people) == 8 * 3 + 5
+    assert all(i["trang_thai"] == "cho" for i in people)
+    assert all(i["ai"] == "may" for i in r["items"] if i["trang_thai"] == "loi")
+
+    write_rights(d / "quyen.csv", [f"S{k:02d}" for k in range(1, 9)])
+    r = ready_ro(lst, trial_src, d)
+    assert r["verdict"] == "MÁY KIỂM ĐẠT, CHỜ NGƯỜI XÁC NHẬN 29 MỤC"
+    assert "đủ cho đợt đo" in items_by(r)[("R01", "quyen")]["noi_dung"]
+    # the people's file: made by the command, never over an old one, answered by the people
+    conf = d / "xac-nhan.csv"
+    run_cli("bo-thu", "xac-nhan", lst, conf)
+    assert run_cli("bo-thu", "xac-nhan", lst, conf, check=False).returncode == 2
+    assert len(read_csv(conf)) == 29 and all(not x["ket_qua"] for x in read_csv(conf))
+    conf.write_bytes(answer_all(conf.read_text(encoding="utf-8")).encode("utf-8"))
+    r = ready_ro(lst, trial_src, d)
+    assert r["ready"] and r["verdict"] == "ĐỦ ĐIỀU KIỆN BẮT ĐẦU THỬ TRÊN MÁY NÀY"
+    assert r["groups"] == {"pilot": {"ready": 3, "of": 3}, "holdout": {"ready": 5, "of": 5}}
+    out = run_cli("bo-thu", "san-sang", lst, "--ra", tmp_path / "bao-cao")
+    assert out.stdout.startswith("ĐỦ ĐIỀU KIỆN BẮT ĐẦU THỬ TRÊN MÁY NÀY")
+    md = (tmp_path / "bao-cao" / "san-sang.md").read_text(encoding="utf-8")
+    assert "## Máy kiểm" in md and "## Người xác nhận (máy không kiểm được)" in md
+    assert {x["ai"] for x in read_csv(tmp_path / "bao-cao" / "san-sang.csv")} == {"máy", "người"}
+
+    # a "no", an answer without a name, and answers given for files or people that changed since
+    rows = read_csv(conf)
+    for x in rows:
+        if (x["ma"], x["muc"]) == ("R02", "chuan_doc_lap"):
+            x.update(ket_qua="khong", ghi_chu="người gõ đã mở bản sửa")
+        if (x["ma"], x["muc"]) == ("R05", "loi_khop"):
+            x["nguoi"] = ""
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(rows[0]), lineterminator="\n")
+    w.writeheader()
+    w.writerows(rows)
+    conf.write_text(buf.getvalue(), encoding="utf-8-sig")
+    lst.unlink()
+    lst = list_elsewhere(trial_src, d, lambda rs: rs["R06"].update(operator="NV-A"))
+    r = ready_ro(lst, trial_src, d)
+    by = items_by(r)
+    assert r["verdict"].startswith("CHƯA ĐỦ: 0 việc máy kiểm phải sửa, 1 mục người trả lời không")
+    assert by[("R02", "chuan_doc_lap")]["trang_thai"] == "khong" and "đã mở bản sửa" in by[("R02", "chuan_doc_lap")]["noi_dung"]
+    assert by[("R05", "loi_khop")]["trang_thai"] == "cho" and "ghi tên người xác nhận" in by[("R05", "loi_khop")]["noi_dung"]
+    assert all("đã đổi sau khi xác nhận" in by[("R06", m)]["noi_dung"] for m in RD.HUMAN_SONG)
+    assert "đã đổi sau khi xác nhận" in by[("*", "phan_cong")]["noi_dung"]
+    assert by[("R07", "loi_khop")]["trang_thai"] == "dat"
+    assert {k for k, v in r["recordings"].items() if not v["ready"]} == {"R02", "R05", "R06"}
+    out = run_cli("bo-thu", "san-sang", lst, check=False)
+    assert out.returncode == 1 and "[R06] loi_khop, dem_cung_ban, chuan_doc_lap" in out.stdout
+
+
+def test_ready_says_by_recording_what_is_missing_and_how(trial_src, tmp_path):
+    import datetime as dt
+
+    from bokin_karaoke.testing.trial_set import write_rights
+    from bokin_karaoke.trials import readiness as RD
+    d = tmp_path / "dot"
+
+    def change(rs):
+        rs["R02"]["backing"] = str(d / "nguon" / "khong-co.wav")
+        rs["R03"]["gold_by"] = ""
+        rs["R04"]["gold_by"] = rs["R04"]["operator"]
+        rs["R05"]["time_arm"] = ""
+        rs["R06"]["split"] = "pilot"
+        rs["R07"]["song_id"] = "S01"
+    lst = list_elsewhere(trial_src, d, change)
+    soon = (dt.datetime.now(dt.UTC).date() + dt.timedelta(days=5)).isoformat()
+    write_rights(d / "quyen.csv", ["S02", "S03", "S04", "S05"])
+    rows = read_csv(d / "quyen.csv")
+    rows.append(rows[0] | {"song_id": "S01", "proof_ref": "GIA-S01", "checked_by": "", "valid_until": soon})
+    rows.append(rows[0] | {"song_id": "S06", "proof_ref": "GIA-S06", "status": "pending"})
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(rows[0]), lineterminator="\n")
+    w.writeheader()
+    w.writerows(rows)
+    (d / "quyen.csv").write_text(buf.getvalue(), encoding="utf-8-sig")
+    r = ready_ro(lst, trial_src, d)
+    assert to_fix(r) == {"R01": {"both_groups"}, "R02": {"file_missing"}, "R03": {"moc_chuan"}, "R04": {"moc_chuan"},
+                         "R05": {"cach_lam"}, "R06": {"quyen"}, "R07": {"both_groups"}, "R08": {"quyen"},
+                         "*": {"pilot_count", "holdout_count"}}
+    by = items_by(r)
+    assert "chép tệp vào đúng chỗ" in by[("R02", "file_missing")]["cach_xu_ly"]
+    assert "khong-co.wav" in by[("R02", "file_missing")]["noi_dung"]
+    assert "chưa ghi người sẽ gõ" in by[("R03", "moc_chuan")]["noi_dung"]
+    assert "cũng là người sửa mốc máy" in by[("R04", "moc_chuan")]["noi_dung"]
+    assert "cột gold_by khác cột operator" in by[("R04", "moc_chuan")]["cach_xu_ly"]
+    assert "M1 (đối chứng" in by[("R05", "cach_lam")]["cach_xu_ly"]
+    assert "đang chờ" in by[("R06", "quyen")]["noi_dung"]
+    assert "chưa có dòng nào của bài S08" in by[("R08", "quyen")]["noi_dung"]
+    assert "song_id = S08" in by[("R08", "quyen")]["cach_xu_ly"]
+    assert "đưa mọi lần hát của bài này về cùng một nhóm" in by[("R07", "both_groups")]["cach_xu_ly"]
+    assert "cần ít nhất 5 bài, mới có 4" in by[("*", "holdout_count")]["noi_dung"]
+    assert "có 4 bài (kế hoạch: 3)" in by[("*", "pilot_count")]["noi_dung"]  # a warning in kiem, a stop here
+    assert by[("R01", "quyen")]["trang_thai"] == "dat"  # the song's row allows it, but:
+    assert by[("R01", "quyen_han")]["trang_thai"] == "canh_bao" and soon in by[("R01", "quyen_han")]["noi_dung"]
+    assert by[("R01", "quyen_nguoi_kiem")]["trang_thai"] == "canh_bao"
+    assert not r["ready"] and r["groups"]["pilot"]["ready"] == 0
+
+    # the time plan alone: the held-out songs all one way, a person doing only one way
+    plan = [{"recording_id": f"R{k}", "split": "holdout", "operator": "NV-A" if k < 3 else "NV-B", "time_arm": arm,
+             "order": str(k)} for k, arm in enumerate(("M1", "M1", "M1", "M1", "M1"))]
+    items = []
+    RD._plan_items(items, plan)
+    assert [i["trang_thai"] for i in items if i["muc"] == "ke_hoach_thoi_gian"] == ["loi"]
+    plan[0]["time_arm"] = plan[3]["time_arm"] = "moi"
+    items = []
+    RD._plan_items(items, plan)
+    by = {i["muc"]: i for i in items if i["ma"] == "*"}
+    assert by["ke_hoach_thoi_gian"]["trang_thai"] == "dat" and "nguoi_hai_cach" not in by
+    plan[3]["time_arm"] = "M1"
+    items = []
+    RD._plan_items(items, plan)
+    assert "NV-B" in {i["muc"]: i for i in items if i["ma"] == "*"}["nguoi_hai_cach"]["noi_dung"]
+
+
+def test_ready_to_measure_the_working_folder(work, trial_src, tmp_path):
+    import gzip
+
+    from bokin_karaoke.core.store import ProjectStore
+    from bokin_karaoke.testing.trial_set import answer_all, tap, write_rights
+    from bokin_karaoke.trials import readiness as RD
+    from bokin_karaoke.trials import setlist as S
+    d = tmp_path / "giay"
+    d.mkdir()
+    write_rights(d / "quyen.csv", [f"S{k:02d}" for k in range(1, 9)])
+    res = S.check(trial_src / "danh-sach.csv", ledger=d / "quyen.csv")
+    (d / "xac-nhan.csv").write_bytes(answer_all(RD.confirm_template(res)).encode("utf-8"))
+    kw = {"ledger": d / "quyen.csv", "confirm": d / "xac-nhan.csv"}
+    r = ready_ro(work, trial_src, work, d, **kw)
+    assert r["stage"] == "truoc-khi-do" and not r["ready"]
+    assert to_fix(r) == {f"R0{k}": {"moc_chuan_go"} | ({"cau_hinh"} if k > 3 else set()) for k in range(1, 9)}
+    assert items_by(r)[("R01", "moc_chuan_go")]["noi_dung"] == "R01-chuan: chưa gõ tiếng nào"
+
+    for k in (1, 3):
+        tap(work / f"R0{k}-chuan", trial_src / "nguon" / f"R0{k}" / "moc-chuan.json", seed=k)
+    # R02: the gold taken from the machine's times instead of tapped by ear
+    with gzip.open(work / "R02-may" / "history" / "import.json.gz", "rt", encoding="utf-8") as g:
+        m1 = json.loads(g.read())
+    st = ProjectStore(work / "R02-chuan")
+    p = st.load()
+    toks = [t for line in m1["lines"] for t in line["tokens"] if t.get("start_ms") is not None]
+    st.edit(p["revision"], [{"op": "set_token", "id": t["id"], "start_ms": t["start_ms"], "end_ms": t["end_ms"],
+                             "source": "manual"} for t in toks] + [{"op": "lock", "ids": [t["id"] for t in toks]}])
+    # R05 is a control song (M1): a machine proposal was taken there all the same
+    f = work / "R05-may" / "project.json"
+    p = json.loads(f.read_text(encoding="utf-8"))
+    p["proposals_applied"] = [{"model": "duoi", "at": "2026-12-23T00:00:00+00:00", "ids": []}]
+    f.write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
+    # R04's separated voice changed after the import
+    v = work / "R04-may" / "giong-tach.flac"
+    v.write_bytes(v.read_bytes() + b"\0")
+    r = ready_ro(work, trial_src, work, d, **kw)
+    by = items_by(r)
+    assert r["recordings"]["R01"]["ready"] and r["recordings"]["R03"]["ready"]
+    assert by[("R01", "moc_chuan_go")]["trang_thai"] == "canh_bao"  # some syllables left unlocked: said only
+    assert "có vẻ chép từ mốc máy" in by[("R02", "moc_chuan_go")]["noi_dung"]
+    assert "không còn là đối chứng" in by[("R05", "cach_lam_thuc")]["noi_dung"]
+    assert "giong-tach.flac" in by[("R04", "tep_du_an")]["noi_dung"]
+    assert r["groups"]["pilot"] == {"ready": 2, "of": 3}
+
+    S.lock_config(work, "NV-C (giả)", methods=["M1", "duoi"])
+    r = ready_ro(work, trial_src, work, d, **kw)
+    assert not any("cau_hinh" in v for v in to_fix(r).values())
+    assert items_by(r)[("*", "cau_hinh")]["trang_thai"] == "dat"
+    with pytest.raises(RD.ReadyError, match="không phải thư mục đợt đo"):
+        RD.ready(tmp_path)
+    with pytest.raises(RD.ReadyError, match="không thấy tệp xác nhận"):
+        RD.ready(work, confirm=d / "khong-co.csv", check_machine=False)

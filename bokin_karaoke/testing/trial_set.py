@@ -21,6 +21,9 @@ from . import synth
 
 VOICES = ("nu", "nam", "nu", "nam", "nu", "song-ca", "nam", "nu")
 HARD = ("", "vào nhanh", "ngân dài", "", "ngân dài; vào nhanh", "", "vào nhanh", "ngân dài")
+# who corrects the machine's times, and how, while the time is recorded: two people, each does both ways, in turn
+OPERATORS = ("NV-A", "NV-B")
+ARMS = ("M1", "moi")
 
 
 def pool() -> list[str]:
@@ -45,6 +48,7 @@ def make_set(folder: Path, *, pilot: int = 3, holdout: int = 5, seconds: int = 4
     """<folder>/nguon/<recording>/ (backing, voiced mix, voice, lyrics, Suno-like words, answer) and <folder>/danh-sach.csv"""
     folder = Path(folder)
     rows = []
+    turns: dict[str, int] = {}
     for k in range(pilot + holdout):
         rid, sid = f"R{k + 1:02d}", f"S{k + 1:02d}"
         d = folder / "nguon" / rid
@@ -54,8 +58,10 @@ def make_set(folder: Path, *, pilot: int = 3, holdout: int = 5, seconds: int = 4
                      "title": f"Bài thử đợt đo {k + 1}", "voice": VOICES[k % len(VOICES)], "style": "âm tổng hợp",
                      "difficulty": HARD[k % len(HARD)], "backing": f"nguon/{rid}/dem.wav",
                      "mix": f"nguon/{rid}/co-giong.wav", "lyrics": f"nguon/{rid}/loi.txt",
-                     "suno_words": f"nguon/{rid}/suno-words.json", "gold_by": "Người gõ (giả)",
-                     "operator": "Người sửa (giả)", "order": str(k + 1)})
+                     "suno_words": f"nguon/{rid}/suno-words.json", "gold_by": "NV-C",
+                     "operator": (op := OPERATORS[k % 2]), "time_arm": ARMS[(k // 2) % 2] if k >= pilot else "",
+                     "order": str(turns.setdefault(op, 0) + 1)})
+        turns[op] += 1
     write_list(folder / "danh-sach.csv", rows)
     return {"folder": str(folder), "rows": rows}
 
@@ -101,3 +107,28 @@ def tap(gold_project: Path, answer: Path, *, jitter_ms: int = 15, unsure_every: 
     ops.append({"op": "lock", "ids": lock})
     st.edit(p["revision"], ops, label=f"gõ mốc chuẩn ({by})")
     return counts
+
+
+def write_rights(path: Path, song_ids: list[str], *, internal: str = "yes", status: str = "approved",
+                 valid_until: str = "2099-12-31", checked_by: str = "NV-Q (giả)") -> None:
+    """A made-up quyen.csv: one internal-preview row per song (no karaoke or publishing rights)"""
+    from ..core.rights import FIELDS
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(FIELDS), lineterminator="\n")
+    w.writeheader()
+    for sid in song_ids:
+        w.writerow({k: "" for k in FIELDS} | {"song_id": sid, "asset_role": "work", "proof_ref": f"GIA-{sid}",
+                                             "grantor": "bên giả", "internal_preview": internal, "status": status,
+                                             "valid_until": valid_until, "checked_by": checked_by})
+    Path(path).write_bytes(("\ufeff" + buf.getvalue()).encode("utf-8"))
+
+
+def answer_all(template: str, *, by: str = "NV-C (giả)", day: str = "2026-12-23", answer: str = "co") -> str:
+    """The confirmation template with every line answered (a stand-in for the people who check)"""
+    rows = list(csv.DictReader(io.StringIO(template.lstrip("\ufeff"))))
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(rows[0]), lineterminator="\n")
+    w.writeheader()
+    for r in rows:
+        w.writerow(r | {"ket_qua": answer, "nguoi": by, "ngay": day})
+    return "\ufeff" + buf.getvalue()

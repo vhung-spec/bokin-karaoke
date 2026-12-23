@@ -77,8 +77,8 @@
   `proposals_applied`, dự án nhận đề xuất trước K7 thì đọc tên trong lý do "máy đề xuất (M3 <tên>; ...)" của tiếng),
   `core/timelog.py` (`cong-doan`: thời gian theo công đoạn từ log và activity, cột theo mẫu `cong_doan.csv`). Trang:
   thẻ `#reviewCard` (phím G J D S M R . , C), `#gates`, `#expGate`. Bài thử `tests/test_k7.py`.
-- K8 (0.6.1, lệnh `bo-thu mau|kiem|nhap|khoa|do`, hướng dẫn người thử `docs/dot-do.md`): `trials/setlist.py` (danh sách
-  `danh-sach.csv` một dòng một lần hát, `COLUMNS`; `check` chỉ đọc: thiếu tệp, URL/mã truy cập là lỗi và không chép giá
+- K8 (0.6.1, lệnh `bo-thu mau|kiem|nhap|khoa|do`; 0.6.2 thêm `san-sang|xac-nhan`; hướng dẫn người thử
+  `docs/dot-do.md`): `trials/setlist.py` (danh sách `danh-sach.csv` một dòng một lần hát, `COLUMNS` có `time_arm`; `check` chỉ đọc: thiếu tệp, URL/mã truy cập là lỗi và không chép giá
   trị; cùng bài ở hai nhóm theo `song_id`, mã băm tệp, mã băm tiếng sau giải mã 8 kHz (`_audio`, nhớ theo cỡ và giờ tệp),
   lời chung ≥ `SAME_LYRICS` cụm ba tiếng; tên chỉ cảnh báo; `--loai-tru` bài đã duyệt; pilot đúng 3, holdout ≥ 5; quyền
   qua `rights.need`; `make_projects`: `<mã>-may` (M1, `song` = song_id, recording_id) và `<mã>-chuan` (không mốc, dùng
@@ -89,8 +89,18 @@
   `stats`: lệch có dấu, trung vị, P90, P95 (hạng làm tròn lên), mốc thiếu ở mẫu số, không mốc rõ = "chưa đo"; trung bình
   đều theo bài; holdout chỉ khi `config_state` cùng mã băm và chỉ cách đã khóa; ra `sai-so.csv`, `tong-hop.csv`,
   `cap.csv`, `nguoi.csv`, `cong_doan.csv`, `moc/<mã>.csv` (`audit.py moc` đọc được), `bao-cao.md`; `do.log.jsonl`).
+  `trials/readiness.py` (0.6.2, `ready`: danh sách hay thư mục làm việc, chỉ đọc; mục `{ma, nhom, muc, ai: may|nguoi,
+  trang_thai: dat|loi|cho|khong|canh_bao, noi_dung, cach_xu_ly}`; mã ghi chú của `setlist.check` (`notes`, `code`) sang
+  `FIX`; `STOPS`: pilot ≠ 3 chặn ở đây dù `kiem` chỉ cảnh báo; quyền = `rights.need(..., "internal_preview")` bắt buộc;
+  `moc_chuan`: `gold_by` có và khác `operator`; `time_arm` (`setlist.ARMS` M1/moi) bắt buộc cho holdout, cả hai cách,
+  mỗi người cả hai; `xac-nhan.csv` chỉ đọc, `ma_bam` = `row_key`/`set_keys` (đổi tệp, phân công thì xác nhận cũ thành
+  chờ); thư mục làm việc: `assets.verify`, mốc chuẩn khóa, `_machine_made`, trùng M1 tới `COPIED_MS`, `method_of` theo
+  `time_arm`, `config_state`; `write` ra thư mục mới `san-sang.md|csv|json`). `accuracy` `nguoi.csv` có `nguoi_sua`,
+  `cach_giao`, `cach_thuc_te`.
   `testing/trial_set.py`: 8 bài tổng hợp (câu của hai bài thử, 4 câu mỗi bài, `synth.make(lyrics=, intro_bars=,
-  lean=)`), `tap` thay người gõ (đáp án ± jitter). Bài thử `tests/test_k8.py` (~50 s).
+  lean=)`; NV-A, NV-B sửa, NV-C gõ chuẩn, `time_arm` M1 ×2 / moi ×3), `tap` thay người gõ (đáp án ± jitter),
+  `write_rights`, `answer_all` (quyền và xác nhận giả). Bài thử `tests/test_k8.py` (~70 s; sẵn sàng: so ảnh chụp cây tệp
+  trước/sau, không đổi gì).
 - `bokin_karaoke/jobs/batch.py` (K5): lô là thư mục (`lo.db` SQLite có `meta.schema`, `lo.log`, `log/viec-N-lan-M.log`,
   `khoa/`); một cửa sổ chạy mỗi lô (khóa `lo.lock`), mỗi việc một tiến trình (`python -m bokin_karaoke.jobs.batch _viec
   <lô> <số> <lần>`) giữ khóa riêng của việc: khôi phục đợi việc còn sống, xếp lại việc đã chết và xóa `.tmp-*-lo<số>`;

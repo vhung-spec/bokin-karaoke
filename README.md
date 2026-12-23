@@ -12,7 +12,7 @@ chờ người nghe. **K7** (0.6.0): duyệt theo câu (Đúng / Chữ chạy s�
 ms; giữ bản cũ; sửa câu nào chỉ câu đó phải nghe lại), dò phách của nhạc đệm cho chấm báo vào (máy dò thì phải nghe
 kiểm; thiếu thì gõ tay 3 phách), ba cổng giao theo bảng quyền `quyen.csv`, thời gian từng công đoạn (`cong_doan.csv`).
 **K8** (0.6.1, phần làm trước khi có bài): đợt đo 3 bài thử + ít nhất 5 bài giữ riêng (lệnh `bo-thu`), chưa đo trên bài
-thật. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
+thật; 0.6.2: `bo-thu san-sang` (chỉ đọc) trả lời bộ bài đã đủ điều kiện thử trên máy đo chưa, theo từng mã bài. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
 
 ## Màn biên tập (dùng hằng ngày)
 
@@ -318,6 +318,14 @@ nhóm). Hướng dẫn từng bước cho người thử: `docs/dot-do.md`. Tóm
 ```
 
 ```bash
+.venv/bin/python -m bokin_karaoke bo-thu xac-nhan "Dot do/danh-sach.csv" "Dot do/xac-nhan.csv"
+```
+
+```bash
+.venv/bin/python -m bokin_karaoke bo-thu san-sang "Dot do/danh-sach.csv" --ra "Dot do/san-sang-1"
+```
+
+```bash
 .venv/bin/python -m bokin_karaoke bo-thu nhap "Dot do/danh-sach.csv" "Dot do/lam"
 ```
 
@@ -331,7 +339,11 @@ Người gõ mốc chuẩn trong các dự án `<mã>-chuan` (màn biên tập, 
 .venv/bin/python -m bokin_karaoke bo-thu do "Dot do/lam" --ra "Dot do/do-1" --cach M1,duoi,ban-sua
 ```
 
-`kiem` báo thiếu tệp, tệp hỏng, cùng bài ở hai nhóm (cùng mã, cùng tệp hay cùng tiếng sau giải mã, lời trùng), số bài
+`san-sang` (chỉ đọc; trên danh sách trước khi nhập, trên thư mục làm việc trước khi đo) ghi từng mã lần hát: sẵn sàng
+chưa, mục nào **máy kiểm** (tệp, nhóm 3 thử / ≥ 5 giữ riêng, dòng quyền xem thử nội bộ trong `quyen.csv`, người gõ mốc
+chuẩn khác người sửa, kế hoạch thời gian `time_arm` M1 / moi; sau khi nhập: tệp không đổi, mốc chuẩn đã gõ, khóa, không
+chép mốc máy, bài đối chứng không nhận đề xuất, cấu hình đã khóa), mục nào **người xác nhận** trong `xac-nhan.csv`, và
+cách xử lý; mã thoát 0 khi đủ, 1 khi chưa. `kiem` báo thiếu tệp, tệp hỏng, cùng bài ở hai nhóm (cùng mã, cùng tệp hay cùng tiếng sau giải mã, lời trùng), số bài
 mỗi nhóm, quyền (chưa có dòng quyền: chỉ xem thử nội bộ). `nhap` từ chối khi còn lỗi, không ghi gì cạnh tệp nguồn.
 `do` ghi sai số có dấu, trung vị, P90, P95 tuyệt đối theo bài và trung bình đều theo bài (nhóm, giọng, nhóm khó),
 "chưa đo" khi chưa có mốc gõ tay; phần người (nghe, câu còn phải nghe, cổng, thời gian) ở bảng riêng. Bài thử tổng hợp
