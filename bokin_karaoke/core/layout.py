@@ -41,6 +41,7 @@ def template_dirs(project_dir: Path) -> list[Path]:
 
 
 CHANNEL_TEXT = ("brand", "interlude")  # parts whose "text" a channel's template may set (plain words only)
+DUET = ("male", "female", "both")  # the roles a template can give colours of their own ("duet")
 CHANNEL_KEYS = {"id", "name", "note", "base", "brand", "interlude", "colors", "logo", "title", "label", "rows"}
 
 
@@ -62,6 +63,27 @@ def _recolour(style: str, primary: str | None, secondary: str | None, outline: s
     return f"{head}: " + ",".join(f)
 
 
+def pale(rgb: str, share: float = 0.78) -> str:
+    """The same colour mixed with white: a role's waiting text, told apart from the other's before it is sung"""
+    ass_colour(rgb)
+    h = rgb.lstrip("#")
+    return "#" + "".join(f"{round(int(h[i:i + 2], 16) * (1 - share) + 255 * share):02X}" for i in (0, 2, 4))
+
+
+def role_colours(template: dict, role: str | None) -> dict | None:
+    """{"sung", "unsung"} (#RRGGBB) for a line sung by this role, or None: the template's ordinary colours. A line of
+    harmony takes the colours of "both"."""
+    c = (template.get("duet") or {}).get("both" if role == "harmony" else role)
+    return {"sung": c["sung"], "unsung": c.get("unsung") or pale(c["sung"])} if c else None
+
+
+def ordinary_colours(template: dict) -> dict:
+    """{"sung", "unsung"} (#RRGGBB) of the song's own style"""
+    f = next(st for st in template["styles"] if st.split(":", 1)[1].strip().startswith(template["song"]["style"] + ","))
+    f = f.split(":", 1)[1].strip().split(",")
+    return {k: "#" + f[i][8:10] + f[i][6:8] + f[i][4:6] for k, i in (("sung", 3), ("unsung", 4))}
+
+
 def check_channel(t: dict) -> None:
     """A channel's template changes a base template; it may not carry ASS commands in its words"""
     extra = set(t) - CHANNEL_KEYS
@@ -77,8 +99,8 @@ def check_channel(t: dict) -> None:
     if "id" in t and not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", str(t["id"])):
         raise LayoutError("id mẫu kênh: chữ thường không dấu, số, gạch ngang")
     for k, v in (t.get("colors") or {}).items():
-        if k not in ("sung", "unsung", "outline", "cue"):
-            raise LayoutError(f"màu không rõ {k!r}: sung, unsung, outline, cue")
+        if k not in ("sung", "unsung", "outline", "cue", *DUET):
+            raise LayoutError(f"màu không rõ {k!r}: sung, unsung, outline, cue, {', '.join(DUET)}")
         ass_colour(v)
 
 
@@ -105,6 +127,9 @@ def load_template(name: str, extra_dirs: list[Path] | None = None) -> dict:
                        if st.split(":", 1)[1].strip().startswith(song + ",") else st for st in t["styles"]]
         if c.get("cue") or c.get("sung"):
             t["countin"] = {**t["countin"], "on": "&H" + ass_colour(c.get("cue") or c.get("sung"))[4:] + "&"}
+        own = {k: {"sung": c[k], "unsung": pale(c[k])} for k in DUET if c.get(k)}
+        if own:
+            t["duet"] = {**(t.get("duet") or {}), **own}
     return t
 
 

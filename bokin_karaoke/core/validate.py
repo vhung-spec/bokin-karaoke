@@ -9,9 +9,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 
 from .ass import cs
-from .layout import Layout, derive, load_template
+from .layout import Layout, derive, load_template, ordinary_colours, role_colours
 from .model import SCHEMA, SOURCES
-from .text import TextError, safe_text
+from .text import ROLES, TextError, safe_text
 
 SHORT_MS = 80  # a token shorter than this is suspicious
 LONG_MS = 4000  # a token longer than this may be swept across a breath or a fill
@@ -28,6 +28,29 @@ class Issue:
 
     def as_dict(self) -> dict:
         return asdict(self)
+
+
+NEAR_COLOURS = 90  # two sung colours closer than this (distance in RGB) are hard to tell apart on a TV
+
+
+def _duet(p: dict, tpl: dict, add) -> None:
+    """A duet: how many lines each voice has, and whether the voices can be told apart by colour in this template"""
+    n = {r: sum(1 for line in p["lines"] if line.get("role", "solo") == r) for r in ROLES}
+    used = [r for r in ROLES if n[r]]
+    if used in ([], ["solo"]):
+        return
+    says = ", ".join(f"{n[r]} dòng {ROLES[r]}" for r in used if r != "solo")
+    left = f"; {n['solo']} dòng chưa đặt vai, giữ màu thường" if n["solo"] else ""
+    add("info", "role", "project", f"song ca: {says}{left}")
+    colour = {r: (role_colours(tpl, r) or ordinary_colours(tpl))["sung"] for r in used if r != "harmony"}
+    names = {**ROLES, "solo": "dòng chưa đặt vai"}
+    # lines with no role may look like the ones sung together: that is how a duet is often written
+    pairs = [(a, b) for i, a in enumerate(colour) for b in list(colour)[i + 1:] if (a, b) != ("solo", "both")]
+    for a, b in pairs:
+        x, y = ([int(colour[r][i:i + 2], 16) for i in (1, 3, 5)] for r in (a, b))
+        if sum((i - j) ** 2 for i, j in zip(x, y)) ** 0.5 < NEAR_COLOURS:
+            add("warning", "role", "project", f"mẫu {tpl.get('id')}: màu {names[a]} và {names[b]} gần giống nhau, "
+                                              "người hát khó nhận lượt của mình")
 
 
 def check(p: dict, *, official: bool = False, template: dict | None = None, layout: Layout | None = None) -> list[Issue]:
@@ -71,8 +94,8 @@ def check(p: dict, *, official: bool = False, template: dict | None = None, layo
         if not line.get("tokens"):
             add("error", "empty-line", lid, "dòng không có tiếng nào")
             continue
-        if line.get("role", "solo") != "solo":
-            add("warning", "role", lid, f"vai '{line.get('role')}': bản này mới bố trí đơn ca")
+        if line.get("role", "solo") not in ROLES:
+            add("error", "role", lid, f"vai không rõ {line.get('role')!r}")
         if line.get("slot") not in (None, 0, 1):
             add("error", "slot", lid, "hàng phải là 0 (trên) hoặc 1 (dưới)")
         for r in line.get("review_reasons", []):
@@ -129,6 +152,7 @@ def check(p: dict, *, official: bool = False, template: dict | None = None, layo
         except Exception as e:  # noqa: BLE001
             add("error", "layout", "project", f"không bố trí được: {e}")
         else:
+            _duet(p, tpl, add)
             for lp in lay.lines.values():
                 for e in lp.errors:
                     add("error", "layout", lp.id, e, lp.show_ms)

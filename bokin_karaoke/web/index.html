@@ -149,6 +149,11 @@
             <button id="bSplitLine" type="button">Chia dòng từ tiếng này</button>
             <button id="bMergeLine" type="button">Gộp dòng với dòng sau</button>
           </div>
+          <div class="sing" id="singBox">
+            <span class="muted small">Ai hát dòng này (màu chữ):</span>
+            <span class="seg" id="sing" role="group" aria-label="Ai hát"><button type="button" data-role="solo">Đơn ca</button><button type="button" data-role="male">Nam</button><button type="button" data-role="female">Nữ</button><button type="button" data-role="both">Cùng hát</button><button type="button" data-role="harmony">Bè</button></span>
+            <label class="small"><input id="singAll" type="checkbox"> cả đoạn</label>
+          </div>
           <label class="wide">Lời của dòng <input id="lineText" maxlength="300"></label>
           <button id="bLineText" type="button">Lưu lời dòng (giữ mốc các tiếng không đổi)</button>
         </div>
@@ -200,6 +205,7 @@
     <h3>Xuất video</h3>
     <label>Mẫu <select id="expTemplate"></select></label>
     <label><input id="expGuide" type="checkbox"> Cả bản hát mẫu (tiếng là bản có giọng đã duyệt)</label>
+    <label><input id="expOverlay" type="checkbox"> Cả bản chữ nền trong suốt (MOV ProRes 4444, không tiếng) để ghép trong Premiere, DaVinci: tệp lớn, khoảng 1,5–2,5 GB cho 5 phút, dựng lâu hơn</label>
     <label><input id="expDraft" type="checkbox"> Bản nháp (xuất được cả khi còn tiếng chưa có mốc; lỗi khác vẫn chặn)</label>
     <label>Chỉ xuất khi qua cổng <select id="expGate"><option value="">(không đòi cổng nào: ghi trạng thái các cổng vào bản kê)</option><option value="xem_thu">Xuất xem thử</option><option value="giao">Đủ điều kiện giao</option><option value="phat_hanh">Được phép phát hành</option></select></label>
     <p id="expState" class="muted"></p>

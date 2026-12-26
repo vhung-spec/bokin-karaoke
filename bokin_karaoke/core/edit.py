@@ -9,7 +9,7 @@ from .ass import cs
 from .model import SOURCES as SOURCES_OK
 from .model import line_index, token_index, unique_id, used_ids
 from .seqalign import align
-from .text import TextError, nfc, review_reasons, safe_text, tokenize
+from .text import ROLES, TextError, nfc, review_reasons, safe_text, tokenize
 
 
 class EditError(ValueError):
@@ -299,11 +299,33 @@ def op_set_line(p: dict, op: dict):
             raise EditError("hàng phải là 0, 1 hoặc tự động")
         line["slot"] = op["slot"]
     if "role" in op:
-        if op["role"] not in ("solo", "male", "female", "both", "harmony"):
-            raise EditError("vai không rõ")
-        line["role"] = op["role"]
+        op_set_role(p, {"ids": [line["id"]], "role": op["role"]})
     if op.get("clear_reasons"):
         line["review_reasons"] = []
+
+
+def op_set_role(p: dict, op: dict):
+    """Who sings these lines: {"ids": [line, ...]} or {"section_id": ...}, "role". It changes colours only, no time: what a
+    listener approved stays approved."""
+    role = op.get("role")
+    if role not in ROLES:
+        raise EditError(f"vai không rõ {role!r}: {', '.join(ROLES)}")
+    known = line_index(p)
+    if op.get("section_id") is not None:
+        lines = [line for line in p["lines"] if line.get("section_id") == op["section_id"]]
+        if not lines:
+            raise EditError(f"không có đoạn {op['section_id']!r}")
+    else:
+        ids = op.get("ids")
+        if not isinstance(ids, list) or not ids:
+            raise EditError("thiếu dòng để đặt vai")
+        bad = next((x for x in ids if x not in known), None)
+        if bad is not None:
+            raise EditError(f"không có dòng {bad!r}")
+        lines = [known[x] for x in ids]
+    for line in lines:
+        line["role"] = role
+    return [f"{len(lines)} dòng: {ROLES[role]}"]
 
 
 def op_edit_line_text(p: dict, op: dict):
@@ -737,6 +759,7 @@ OPS = {
     "nudge_line": op_nudge_line, "restore_line": op_restore_line,
     "set_token": op_set_token, "lock": op_lock, "shift": op_shift, "stretch": op_stretch, "split_token": op_split_token,
     "merge_tokens": op_merge_tokens, "split_line": op_split_line, "merge_lines": op_merge_lines, "set_line": op_set_line,
+    "set_role": op_set_role,
     "edit_line_text": op_edit_line_text, "delete_line": op_delete_line, "insert_line": op_insert_line,
     "set_countin": op_set_countin, "set_beats": op_set_beats, "set_meta": op_set_meta, "fill_ends": op_fill_ends,
     "apply_proposal": op_apply_proposal,

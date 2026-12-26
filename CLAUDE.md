@@ -101,6 +101,18 @@
   lean=)`; NV-A, NV-B sửa, NV-C gõ chuẩn, `time_arm` M1 ×2 / moi ×3), `tap` thay người gõ (đáp án ± jitter),
   `write_rights`, `answer_all` (quyền và xác nhận giả). Bài thử `tests/test_k8.py` (~70 s; sẵn sàng: so ảnh chụp cây tệp
   trước/sau, không đổi gì).
+- K9 (0.7.0): `render/overlay.py` (`chu_trong_suot.mov`, `xuat --mov-trong-suot`, ProRes 4444, alpha straight): vẽ chữ
+  hai lần trên nền đen và trắng rồi so (alpha = 255 - (trắng - đen), màu = đen / alpha). Không dùng `ass=alpha=1` (bình
+  phương alpha chỗ nửa trong), không vẽ `ass` trên RGB (FFmpeg 9 ra màu tối, trắng 235), không dùng lọc `unpremultiply`
+  hai đầu vào (FFmpeg 9 không làm gì; dùng bảng `lut2`); đã so hai bản FFmpeg 6.1 và 9.0. `verify_overlay`: một luồng, số
+  khung, giải mã, so điểm ảnh đặc với `karaoke.mp4` ở -2..+2 khung (cộng năm chỗ lại; không có chỗ so là lỗi). Phép so
+  này lộ ra lỗi cũ: bài có logo trên FFmpeg 9, chữ `karaoke.mp4` bị tối vì `overlay` để lại hình RGB; nay về `yuv420p` trước
+  `ass` (ảnh xem mẫu cũng vẽ trên YUV). `package.write_srt` (`lyrics.srt`, CRLF, luôn có). Song
+  ca: `text.ROLES`, `role_of`, dấu vai trong lời (`ParsedLine.role`); `layout.role_colours` (mẫu `duet`, kênh `colors.male|
+  female|both`; bè theo cùng hát; None = màu thường); `ass.py` ghi `\1c\2c` chỉ ở dòng có vai: dòng đơn ca giống từng
+  byte như trước; `edit.op_set_role` không phải thao tác mốc: `timing_revision`, `line_hash` (luôn ghi `role: solo`), lời
+  duyệt giữ nguyên, cả khi hoàn tác. Lệnh `vai`. Hai câu khác lời cùng lúc chưa làm được. Bài thử `tests/test_k9.py`
+  (~2 phút), trang `tests/e2e_duet.js`.
 - `bokin_karaoke/jobs/batch.py` (K5): lô là thư mục (`lo.db` SQLite có `meta.schema`, `lo.log`, `log/viec-N-lan-M.log`,
   `khoa/`); một cửa sổ chạy mỗi lô (khóa `lo.lock`), mỗi việc một tiến trình (`python -m bokin_karaoke.jobs.batch _viec
   <lô> <số> <lần>`) giữ khóa riêng của việc: khôi phục đợi việc còn sống, xếp lại việc đã chết và xóa `.tmp-*-lo<số>`;

@@ -191,8 +191,9 @@ class ProjectStore:
             new = copy.deepcopy(old)
             new["revision"] = cur["revision"]
             new["timing_revision"] = cur.get("timing_revision", 0)
-            changed = json.dumps([old["lines"], old.get("countins")], sort_keys=True) != \
-                json.dumps([cur["lines"], cur.get("countins")], sort_keys=True)
+            def timed(x):  # who sings a line is its colour, not its times (edit.op_set_role)
+                return json.dumps([[{**line, "role": None} for line in x["lines"]], x.get("countins")], sort_keys=True)
+            changed = timed(old) != timed(cur)
             model.bump(new, changed)
             new["restored_from_revision"] = rev
             model.save_atomic(self.file, new)

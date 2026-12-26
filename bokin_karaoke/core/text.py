@@ -136,6 +136,33 @@ _LABEL_PREFIX = re.compile(r"^\s*((?:điệp khúc|phiên khúc|đk|dk|pk)\s*\d*
 _REPEAT = re.compile(r"^\s*(?:lặp lại|lap lai|repeat)\s*:\s*(.+?)\s*$", re.IGNORECASE)
 
 
+ROLES = {"solo": "đơn ca", "male": "nam", "female": "nữ", "both": "cùng hát", "harmony": "hát bè"}  # who sings a line
+_ROLE_FILL = {"giọng", "ca", "sĩ", "hát", "vocal", "vocals", "voice", "singer", "lead"}
+_ROLE_WORDS = {"nam": "male", "male": "male", "nữ": "female", "female": "female"}
+_ROLE_BOTH = {"song ca", "cùng hát", "hát chung", "hợp ca", "cả hai", "duet", "both", "together", "nam nữ", "nữ nam", "nam và nữ",
+              "nữ và nam", "male and female", "female and male"}
+_ROLE_BACK = {"bè", "hát bè", "harmony", "backing vocal", "backing vocals"}
+_ROLE_PREFIX = re.compile(r"^\s*(?:[\[(]\s*(?P<a>[^\[\]():]{2,30})\s*[\])]\s*:?|(?P<b>[^\[\]():]{2,30}?)\s*:)\s*(?P<rest>.*)$")
+
+
+def role_of(label: str) -> str | None:
+    """Who a mark in the lyrics names: "Nam", "Giọng nữ", "Điệp khúc - Nam", "Nam + Nữ", "Duet"... or None"""
+    found = set()
+    for part in re.split(r"[:,/|&+–—]|\s-\s", nfc(label).lower()):
+        words = part.split()
+        text = " ".join(words)
+        core = [w for w in words if w not in _ROLE_FILL]
+        if text in _ROLE_BOTH or " ".join(core) in _ROLE_BOTH:
+            return "both"
+        if text in _ROLE_BACK:
+            found.add("harmony")
+        elif len(core) == 1 and core[0] in _ROLE_WORDS:
+            found.add(_ROLE_WORDS[core[0]])
+    if {"male", "female"} <= found:
+        return "both"
+    return next((r for r in ("male", "female", "harmony") if r in found), None)
+
+
 @dataclass
 class ParsedLine:
     text: str  # the line as typed (NFC)
@@ -143,6 +170,7 @@ class ParsedLine:
     reasons: list[list[str]]  # per token
     section: str | None = None
     line_reasons: list[str] = field(default_factory=list)
+    role: str = "solo"  # who sings it, from a mark in the lyrics
 
 
 @dataclass
@@ -159,6 +187,8 @@ def parse_lyrics(raw: str) -> ParsedLyrics:
     - `[Label]` on its own line starts a section; `ĐK: words` starts one and keeps the words.
     - `[Lặp lại: Label]` (or `[Repeat: Label]`) sings that section's lines again: each repetition gets lines and tokens of
       its own (new IDs, own times), and says which lines it repeats.
+    - Who sings: `[Nam]`, `[Điệp khúc - Nữ]`, `[Song ca]` hold until the next label; `Nam: words` (or `(Nữ) words`) until
+      the next mark or label. The mark is not a sung word.
     - Blank lines are paragraph breaks only.
     """
     text = nfc(raw.replace("\r\n", "\n").replace("\r", "\n")).lstrip("\ufeff")
@@ -167,6 +197,7 @@ def parse_lyrics(raw: str) -> ParsedLyrics:
     repeats: list[dict] = []
     notes: list[str] = []
     current: str | None = None
+    role = "solo"
     by_label: dict[str, list[int]] = {}
     for n, row in enumerate(text.split("\n"), 1):
         if not row.strip():
@@ -186,19 +217,25 @@ def parse_lyrics(raw: str) -> ParsedLyrics:
                 for i in src:
                     o = lines[i]
                     lines.append(ParsedLine(o.text, list(o.tokens), [list(x) for x in o.reasons], target,
-                                            o.line_reasons + [f"lặp lại đoạn '{target}'"]))
-                current = None
+                                            o.line_reasons + [f"lặp lại đoạn '{target}'"], o.role))
+                current, role = None, "solo"
                 continue
-            current = label
+            current, role = label, role_of(label) or "solo"
             sections.append({"label": label, "first_line": len(lines)})
             by_label.setdefault(label.lower(), [])
             continue
         m = _LABEL_PREFIX.match(row)
         if m and m.group(1).strip().lower().rstrip("0123456789 ") in ("điệp khúc", "phiên khúc", "đk", "dk", "pk"):
-            current = m.group(1).strip()
+            current, role = m.group(1).strip(), "solo"
             sections.append({"label": current, "first_line": len(lines)})
             by_label.setdefault(current.lower(), [])
             row = m.group(2)
+            if not row.strip():
+                continue
+        m = _ROLE_PREFIX.match(row)
+        who = role_of(m.group("a") or m.group("b")) if m else None
+        if who:
+            role, row = who, m.group("rest")
             if not row.strip():
                 continue
         toks = tokenize(row)
@@ -215,7 +252,10 @@ def parse_lyrics(raw: str) -> ParsedLyrics:
         stripped = row.strip()
         if stripped.startswith("(") and stripped.endswith(")"):
             line_reasons.append("cả dòng trong ngoặc: lời bè hay chỉ dẫn?")
-        lines.append(ParsedLine(nfc(row.strip()), toks, reasons, current, line_reasons))
+        lines.append(ParsedLine(nfc(row.strip()), toks, reasons, current, line_reasons, role))
         if current is not None:
             by_label.setdefault(current.lower(), []).append(len(lines) - 1)
+    sung = {r: sum(1 for line in lines if line.role == r) for r in ROLES}
+    if sung["solo"] < len(lines):
+        notes.append("vai đọc từ lời: " + ", ".join(f"{n} dòng {ROLES[r]}" for r, n in sung.items() if n))
     return ParsedLyrics(lines, sections, repeats, notes)

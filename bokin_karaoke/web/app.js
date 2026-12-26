@@ -376,8 +376,25 @@ function drawLines() {
         onclick: () => select(t.id, true) }));
     }
     box.append(el("div", { class: "line" + (line === selLine ? " sel" : ""), "data-line": line.id },
-      el("span", { class: "lid", text: line.id + (slotOf(line.id) ? " ↓" : " ↑") }), chips));
+      el("span", { class: "lid", text: line.id + (slotOf(line.id) ? " ↓" : " ↑") }), roleBadge(line), chips));
   }
+}
+
+const SINGERS = { solo: "·", male: "NAM", female: "NỮ", both: "CÙNG", harmony: "BÈ" };
+function roleBadge(line) {  // one click: đơn ca → nam → nữ → cùng hát → đơn ca
+  const role = line.role || "solo", next = { solo: "male", male: "female", female: "both" }[role] || "solo";
+  const b = el("button", { type: "button", class: "singer" + (role === "solo" ? " none" : ""), text: SINGERS[role] || "?", "data-role": role,
+    title: "Ai hát: " + SINGER_NAMES[role] + ". Bấm để đổi thành " + SINGER_NAMES[next], onclick: () => setRole([line.id], next) });
+  if (role !== "solo") b.style.color = S.view.role_colours[role] || "";
+  return b;
+}
+const SINGER_NAMES = { solo: "đơn ca (màu thường)", male: "nam", female: "nữ", both: "cùng hát", harmony: "hát bè" };
+function setRole(ids, role) { send([{ op: "set_role", ids, role }], "vai " + SINGER_NAMES[role] + ": " + (ids.length > 1 ? ids[0] + "–" + ids[ids.length - 1] : ids[0])); }
+function setRoleHere(role) {  // the selected line, or the whole run of its section around it
+  const l = lineOf(S.sel); if (!l) return;
+  let ids = [l.id];
+  if ($("singAll").checked && l.section_id) ids = S.p.lines.filter((x) => x.section_id === l.section_id).map((x) => x.id);
+  setRole(ids, role);
 }
 
 function select(id, seek) {
@@ -404,6 +421,11 @@ function drawToken() {
   const ul = $("tokReasons"); ul.replaceChildren();
   for (const r of t.review_reasons || []) ul.append(el("li", { text: r }));
   const line = lineOf(t.id);
+  for (const b of $("sing").querySelectorAll("button")) {
+    const on = !!line && (line.role || "solo") === b.dataset.role;
+    b.className = on ? "on" : ""; b.setAttribute("aria-pressed", String(on));
+    b.style.boxShadow = b.dataset.role === "solo" ? "" : "inset 0 -3px 0 " + (S.view.role_colours[b.dataset.role] || "transparent");
+  }
   if (document.activeElement !== $("lineText")) $("lineText").value = line ? line.tokens.map((x) => x.text).join(" ") : "";
 }
 
@@ -632,6 +654,7 @@ function draw() {
       ctx.fillRect(x0, y, Math.max(2, x1 - x0), LANE_H);
       ctx.fillStyle = t.locked ? "#ffd957" : "#9fb3c8"; ctx.fillRect(x0, y, 2, LANE_H);
       if (tm.end_ms !== null) ctx.fillRect(x1 - 2, y, 2, LANE_H);
+      if (line.role && line.role !== "solo") { ctx.fillStyle = S.view.role_colours[line.role] || "#9fb3c8"; ctx.fillRect(x0, y + LANE_H - 3, Math.max(2, x1 - x0), 3); }
       if (x1 - x0 > 14) { ctx.fillStyle = "#e8eef4"; ctx.save(); ctx.beginPath(); ctx.rect(x0 + 3, y, x1 - x0 - 6, LANE_H); ctx.clip(); ctx.fillText(t.text, x0 + 4, y + LANE_H / 2); ctx.restore(); }
     }
   }
@@ -783,6 +806,7 @@ function bind() {
   $("bSplitLine").onclick = () => { const l = lineOf(S.sel); if (l) send([{ op: "split_line", line_id: l.id, before: S.sel }], "chia dòng"); };
   $("bMergeLine").onclick = () => { const l = lineOf(S.sel); if (l) send([{ op: "merge_lines", line_id: l.id }], "gộp dòng"); };
   $("bLineText").onclick = () => { const l = lineOf(S.sel); if (l) send([{ op: "edit_line_text", id: l.id, text: $("lineText").value }], "sửa lời " + l.id); };
+  for (const b of $("sing").querySelectorAll("button")) b.onclick = () => setRoleHere(b.dataset.role);
   $("bFillEnds").onclick = () => send([{ op: "fill_ends" }], "đuôi tạm");
   $("bAlign").onclick = alignNow;
   for (const [id, field] of [["tokStart", "start_ms"], ["tokEnd", "end_ms"]]) {
@@ -845,7 +869,7 @@ async function previewHere(from, to) {
 async function exportNow() {
   await S.queue;
   $("expResult").replaceChildren(); $("expLog").replaceChildren(); $("expProgress").hidden = false; $("expGo").disabled = true;
-  const r = await api("/api/export", { key: S.key, with_guide: $("expGuide").checked, template: $("expTemplate").value, official: !$("expDraft").checked, gate: $("expGate").value || null });
+  const r = await api("/api/export", { key: S.key, with_guide: $("expGuide").checked, with_overlay: $("expOverlay").checked, template: $("expTemplate").value, official: !$("expDraft").checked, gate: $("expGate").value || null });
   if (!r.ok) { $("expResult").textContent = r.data.error; $("expGo").disabled = false; return; }
   S.exportJob = r.data.job;
   let seen = 0;
@@ -863,6 +887,8 @@ async function exportNow() {
   for (const [name, url] of Object.entries(j.result.outputs)) {
     box.append(el("p", {}, el("a", { href: mediaUrl(url + "?" + q({ key: S.key })), target: "_blank", rel: "noopener", text: "Mở " + name })));
   }
+  for (const f of j.result.also || []) box.append(el("p", { text: "Có thêm " + f.name + (f.bytes > 1e6 ? " (" + (f.bytes / 1e6).toFixed(0) + " MB)" : "") }));
+  box.append(el("p", { class: "muted small", text: "Thư mục: " + j.result.folder }));
 }
 
 async function calibrate() {

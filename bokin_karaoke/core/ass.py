@@ -6,14 +6,15 @@ boundaries that round to the same centisecond are an error, not a silent zero-le
 
 A line `{\\k180}\\h{\\kf49}Trăng{\\k5}\\h{\\kf49}vừa...{\\k0}\\h` waits 1.8 s, sweeps "Trăng" 490 ms, rests 50 ms, sweeps "vừa"...
 A rest is a `\\k` (no fill) on the hard space before the next token: the colour stops moving while the singer breathes.
-Secondary colour is the waiting text, Primary the sung text.
+Secondary colour is the waiting text, Primary the sung text. In a duet a line sung by one voice (or both) carries its own two
+colours (the template's "duet"), and so do the dots that count it in; a line with no role is written as it always was.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from .layout import Layout, derive, load_template
+from .layout import Layout, ass_colour, derive, load_template, role_colours
 from .text import TextError, safe_text
 
 
@@ -142,6 +143,8 @@ def compile_ass(p: dict, template: dict | str | None = None, *, layout: Layout |
             if skip_untimed and not lp.timed:
                 continue
             ticks = c["ticks_ms"]
+            rc = role_colours(template, lines_by_id[c["line_id"]].get("role"))
+            on = f"&H{ass_colour(rc['sung'])[4:]}&" if rc else ci["on"]
             y = lp.y + ci["dy"][lp.slot]
             if ci.get("anchor") == "start":
                 x, extra = int(lp.left + 12), r"\an4"
@@ -150,7 +153,7 @@ def compile_ass(p: dict, template: dict | str | None = None, *, layout: Layout |
             for i, (at, until) in enumerate(zip(ticks, ticks[1:] + [c["entry_ms"]])):
                 if ci.get("glyph"):
                     # the starter's form: a character, drawn only if some font on the machine has it
-                    dots = ci.get("sep", "  ").join(r"{\c%s}%s" % (ci["on"] if j >= i else ci["off"], ci["glyph"])
+                    dots = ci.get("sep", "  ").join(r"{\c%s}%s" % (on if j >= i else ci["off"], ci["glyph"])
                                                     for j in range(3))
                     event(at, until, ci["style"], x, y, dots, extra)
                     continue
@@ -159,7 +162,7 @@ def compile_ass(p: dict, template: dict | str | None = None, *, layout: Layout |
                 first = x + (d / 2 if ci.get("anchor") == "start" else -pitch)
                 for j in range(3):
                     event(at, until, ci["style"], round(first + j * pitch), y, circle(d),
-                          r"\an5\c%s" % (ci["on"] if j >= i else ci["off"]))
+                          r"\an5\c%s" % (on if j >= i else ci["off"]))
     fade = template.get("fade", {"in_max_ms": 120, "out_max_ms": 150})
     for line in p["lines"]:
         lp = layout.lines[line["id"]]
@@ -180,6 +183,9 @@ def compile_ass(p: dict, template: dict | str | None = None, *, layout: Layout |
         extra = r"\q2" + ALIGN_TAG[lp.align] + r"\fad(%d,%d)" % (lead, tail)
         if lp.scale < 1:
             extra += r"\fscx%d\fscy%d" % (round(lp.scale * 100), round(lp.scale * 100))
+        rc = role_colours(template, line.get("role"))
+        if rc:
+            extra += rf"\1c&H{ass_colour(rc['sung'])[4:]}&\2c&H{ass_colour(rc['unsung'])[4:]}&"
         try:
             body = tags(lines_by_id[line["id"]], show)
         except TextError as e:

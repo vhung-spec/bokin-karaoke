@@ -12,7 +12,9 @@ chờ người nghe. **K7** (0.6.0): duyệt theo câu (Đúng / Chữ chạy s�
 ms; giữ bản cũ; sửa câu nào chỉ câu đó phải nghe lại), dò phách của nhạc đệm cho chấm báo vào (máy dò thì phải nghe
 kiểm; thiếu thì gõ tay 3 phách), ba cổng giao theo bảng quyền `quyen.csv`, thời gian từng công đoạn (`cong_doan.csv`).
 **K8** (0.6.1, phần làm trước khi có bài): đợt đo 3 bài thử + ít nhất 5 bài giữ riêng (lệnh `bo-thu`), chưa đo trên bài
-thật; 0.6.2: `bo-thu san-sang` (chỉ đọc) trả lời bộ bài đã đủ điều kiện thử trên máy đo chưa, theo từng mã bài. Xem `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
+thật; 0.6.2: `bo-thu san-sang` (chỉ đọc) trả lời bộ bài đã đủ điều kiện thử trên máy đo chưa, theo từng mã bài. **K9**
+(0.7.0): chữ nền trong suốt (MOV) và phụ đề SRT cho Premiere, DaVinci; màu song ca nam / nữ / cùng hát. Xem
+`docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
 
 ## Màn biên tập (dùng hằng ngày)
 
@@ -31,6 +33,8 @@ người khác). `--goc` là thư mục làm việc (ghi được nhiều thư m
   [ và ] đặt đầu/đuôi tiếng đang chọn tại chỗ đang nghe; Alt+← → dời chỗ vào 10 ms (Shift: 50 ms). Kéo cạnh hoặc thân
   tiếng trên sóng. K khóa tiếng (kết quả tự động sau này không đè). "Đo trễ" đo độ trễ tay + loa (8 tiếng tích).
 - **Sửa lời**: tách/gộp tiếng, chia/gộp dòng, sửa lời dòng (giữ mốc các tiếng không đổi).
+- **Song ca**: bấm nhãn đầu dòng để đổi vai (đơn ca → NAM → NỮ → CÙNG), hoặc các nút "Ai hát dòng này" (tích "cả đoạn"
+  để đặt cho cả đoạn). Đổi vai chỉ đổi màu chữ: mốc và lời duyệt nghe giữ nguyên. Xem mục "Song ca".
 - Mỗi thao tác lưu ngay (bản số mấy hiện trên thanh trên). Ctrl+Z / Ctrl+Y hoàn tác, làm lại, cả sau khi mở lại.
 - **Neo theo đoạn**: chọn tiếng đầu câu bị lệch, nghe tới chỗ đúng, bấm A: tiếng đó và phần còn lại của đoạn dời theo
   (Shift+A: dời tới hết bài, dùng khi bản đệm chèn thêm dạo). Tiếng đã khóa không bị dời; chạm tiếng khác thì từ chối.
@@ -78,7 +82,7 @@ Trên Windows: `.venv\Scripts\pip install -r requirements.txt`. FFmpeg đặt �
 
    - `--dem`: nhạc đệm **không giọng** đã xuất (gốc thời gian của cả dự án là mẫu đầu tiên của tệp này).
    - `--loi`: lời đã duyệt, UTF-8. Nhãn đoạn trên dòng riêng (`[Điệp khúc]`), lặp lại bằng `[Lặp lại: Điệp khúc]`.
-     Lời không bao giờ bị đổi theo nguồn mốc.
+     Lời không bao giờ bị đổi theo nguồn mốc. Bài song ca: ghi vai ngay trong lời (mục "Song ca").
    - `--moc`: mốc của **cùng lần hát**. Mốc của lần hát khác thêm `--goi-y` (chỉ là gợi ý).
    - Bản đệm đã chèn thêm dạo hoặc cắt so với nguồn mốc: `--chen 1:34.545+4000` (chèn 4 giây tại 1:34.545 của nguồn),
      `--chen 2:10-2500` (cắt 2,5 giây). Lệch đều cả bài: `--lech-ms 120`. Neo từng điểm: `--neo 1:02.40=1:04.40`.
@@ -137,12 +141,63 @@ Trên Windows: `.venv\Scripts\pip install -r requirements.txt`. FFmpeg đặt �
 
    Ra: `karaoke.mp4` (chỉ tiếng nhạc đệm), `hat_mau.mp4` (cùng hình, tiếng là bản có giọng đã duyệt, chỉ khi có
    `--hat-mau` và bản có giọng khớp nhạc đệm), `lyrics.ass`, `lyrics.lrc`, `project.json` (bản chụp), `qc.json`,
-   `render_manifest.json` (mã băm nguồn, lệnh FFmpeg, phiên bản, thời gian từng bước). Video 1920×1080, 30 fps, H.264
+   `lyrics.srt` (phụ đề từng câu), `render_manifest.json` (mã băm nguồn, lệnh FFmpeg, phiên bản, thời gian từng bước). Video 1920×1080, 30 fps, H.264
    yuv420p, AAC-LC 48 kHz stereo 256 kbps, faststart. Mỗi bản được kiểm lại: luồng, số khung, giải mã toàn bộ, tiếng
    khớp tệp nguồn từng mẫu (lệch ≤ 5 ms).
 
 Thay nền hoặc logo trên bài đã duyệt: `gan "Du an/Ten bai" background nen-moi.mp4` rồi `xuat` (mốc, ID, nhạc đệm giữ
 nguyên).
+
+## Ghép chữ trong Premiere, DaVinci (K9)
+
+Thêm `--mov-trong-suot` (hoặc tích ô "Cả bản chữ nền trong suốt" khi xuất trên trang; lô: `lo them ... --mov-trong-suot`):
+
+```bash
+.venv/bin/python -m bokin_karaoke xuat "Du an/Ten bai" --mov-trong-suot
+```
+
+- `chu_trong_suot.mov`: đúng chữ, chấm báo vào, chữ thương hiệu, logo của `karaoke.mp4`, **không có nền, không có tiếng**;
+  QuickTime ProRes 4444, 1920×1080, 30 fps, dài đúng bằng nhạc đệm.
+- Cách ghép: đặt nền ở đường hình dưới, `chu_trong_suot.mov` ở đường hình trên, nhạc đệm ở đường tiếng; **cả ba bắt đầu
+  cùng một chỗ**. Không cắt đầu tệp chữ, không đổi tốc độ. Dự án dựng nên để 30 fps.
+- Tệp dùng alpha kiểu *Straight*. Viền chữ có quầng tối hoặc sáng lạ thì phần mềm đang hiểu nhầm kiểu alpha. DaVinci: bấm
+  phải vào tệp ở Media Pool → Clip Attributes → Alpha Mode → Straight. Premiere: bấm phải vào tệp → Modify → Interpret
+  Footage → phần Alpha, chọn Straight.
+- Tệp lớn: khoảng 1,5 GB cho bài 5 phút (bài dày chữ tới 2,5 GB), dựng thêm vài phút. App báo và dừng trước khi dựng nếu
+  ổ đĩa còn dưới mức an toàn (khoảng 2,7 GB cho 5 phút).
+- App kiểm lại tệp: đúng số khung, giải mã trọn, và so chữ với `karaoke.mp4` ở năm chỗ đang chạy chữ (khác màu hoặc lệch
+  khung thì không nhận). **Chưa mở thử trong Premiere, DaVinci thật**: lần đầu dùng nên ghép thử một đoạn ngắn. Bộ mã hóa ProRes là
+  của FFmpeg, không phải bản của Apple.
+- `lyrics.srt` luôn có trong gói xuất: mỗi câu một phụ đề, từ tiếng đầu tới tiếng cuối (dùng cho phụ đề YouTube hoặc
+  phần mềm dựng). SRT không có chữ chạy từng tiếng và không có màu.
+
+## Song ca (K9)
+
+Mỗi dòng có một vai: đơn ca (như trước), nam, nữ, cùng hát, bè. Mỗi vai một màu chữ; chấm báo vào theo màu của dòng.
+
+Cách 1, ghi trong lời (dấu vai không thành tiếng hát, giữ tới dấu vai hoặc nhãn đoạn kế tiếp):
+
+```
+[Phiên khúc]
+Nam: Câu của giọng nam
+Nữ: Câu của giọng nữ
+[Điệp khúc - Song ca]
+Câu hai người cùng hát
+```
+
+Nhận: `Nam:`, `Nữ:`, `Cùng hát:`, `(Nam)`, `(Nữ)` ở đầu dòng; `[Nam]`, `[Nữ]`, `[Song ca]`, `[Điệp khúc - Nữ]` ở dòng riêng.
+
+Cách 2, đặt trên trang (nhãn đầu dòng), hoặc bằng lệnh:
+
+```bash
+.venv/bin/python -m bokin_karaoke vai "Du an/Ten bai" --nam L01-L04,L09 --nu L05-L08 --cung L10-L14
+```
+
+Không ghi gì sau tên dự án thì lệnh liệt kê vai của từng dòng. Bài đã duyệt nghe đặt vai xong vẫn giữ lời duyệt.
+
+Màu có sẵn trong hai mẫu gốc (nam xanh, nữ hồng, cùng hát vàng). Mẫu kênh đổi được: `mau-kenh ... --mau-nam "#4DB8FF"
+--mau-nu "#FF77B0" --mau-cung "#FFD957"`; xem trước: `xem-mau moon-v1 mau.png --song-ca`. Hai vai gần cùng màu thì `kiem` cảnh báo.
+Giới hạn: hai người hát hai câu **khác lời cùng lúc** chưa làm được (chữ chạy theo một hàng tiếng).
 
 ## Mẫu kênh
 
@@ -409,6 +464,10 @@ quyền hết hạn khi lô đang chờ; mô hình chờ kiểm giấy phép; l�
 `tests/test_k8.py` (đợt đo trên 8 bài tổng hợp: thiếu tệp thì không nhập gì, cùng bài ở hai nhóm theo mã, tệp, tiếng
 sau giải mã, lời; bài loại trừ; số bài mỗi nhóm; chưa có quyền chỉ xem thử; sửa một câu chỉ mở lại câu đó; sai số có
 dấu, trung vị, P95 khớp tính tay, "chưa đo" khi chưa có mốc; khóa cấu hình; dự án chuẩn có mốc máy không dùng),
+`tests/test_k9.py` (song ca tổng hợp ba câu: SRT đúng giờ, không chồng; MOV đặt lên nền sáng đúng như `karaoke.mp4`, cả bóng mờ,
+chữ lệch 70 ms bị phát hiện, không có chỗ so thì không nhận, bài có logo giữ đúng màu chữ, dừng giữa chừng hoặc ổ đầy
+không để lại gì; bài đơn ca ghi ra y như trước; màu từng vai đo
+trên hình; đặt vai, hoàn tác giữ lời duyệt; trang thật trong Chromium),
 `tests/test_separate.py` (giọng = bản có giọng trừ nhạc đệm, đúng từng mẫu; bản đã master, lệch mẫu,
 nhạc bị nén, bản mã hóa lại thì từ chối). Gồm bộ mẫu Bến đò trăng (13 bài thử của
 bộ mẫu, ASS giống từng byte, `check_video.py` PASS) và các ca T01–T14 làm được trên máy:

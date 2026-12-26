@@ -36,7 +36,8 @@ def line_hash(p: dict, line: dict) -> str:
     beats = []
     if p.get("countins_auto") and not stored and first is not None:
         beats = [b for b in p.get("beats_ms") or [] if first - COUNTIN_REACH_MS <= b <= first]
-    data = {"line": line["id"], "role": line.get("role", "solo"), "tokens": toks, "countin": stored, "beats": beats,
+    # "role" is always "solo" here: who sings a line changes its colour, not its times (approvals given before keep their mark)
+    data = {"line": line["id"], "role": "solo", "tokens": toks, "countin": stored, "beats": beats,
             "backing": _backing(p)}
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 

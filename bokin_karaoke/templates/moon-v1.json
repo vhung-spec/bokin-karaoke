@@ -17,6 +17,10 @@
   {"x": 1117, "y": 900, "align": "center"}
  ],
  "countin": {"style": "Cue", "dy": [-103, -64], "anchor": "center", "on": "&H6CDFFF&", "off": "&H736355&", "sep": "  "},
+ "duet": {
+  "male": {"sung": "#4DB8FF", "unsung": "#D8EFFF"},
+  "female": {"sung": "#FF77B0", "unsung": "#FFE1EE"}
+ },
  "brand": {"style": "Brand", "x": 106, "y": 78, "text": "BOKIN  {\\c&H91D9FF&\\fs26\\fsp3}KARAOKE", "extra": "\\an4\\fad(180,340)"},
  "title": {"style": "Title", "x": 940, "y": 411, "until_ms": 3200, "extra": "\\fad(260,480)"},
  "label": {"style": "Label", "x": 940, "y": 526, "until_ms": 3060, "extra": "\\fad(260,450)", "sep": "    •    "},

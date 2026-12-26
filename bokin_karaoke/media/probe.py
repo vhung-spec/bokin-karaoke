@@ -200,6 +200,7 @@ def ffmpeg_info() -> dict:
         "ass_filter": " ass " in filters,
         "libx264": " libx264 " in encoders,
         "aac": " aac " in encoders,
+        "prores": " prores_ks " in encoders,
         "soxr": "--enable-libsoxr" in conf,
         "libass_enabled": "--enable-libass" in conf,
         "gpl": "--enable-gpl" in conf,

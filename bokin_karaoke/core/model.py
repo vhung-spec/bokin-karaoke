@@ -230,7 +230,7 @@ def lines_from_lyrics(parsed: ParsedLyrics, taken: set[str] | None = None, start
                 tid += "x"
             taken.add(tid)
             toks.append(new_token(tid, txt, why))
-        lines.append({"id": lid, "slot": None, "role": "solo", "section_id": current_section, "show_ms": None,
+        lines.append({"id": lid, "slot": None, "role": pl.role, "section_id": current_section, "show_ms": None,
                       "hide_ms": None, "text": pl.text, "review_reasons": list(pl.line_reasons), "tokens": toks})
     for r in parsed.repeats:
         first = r["at_line"]

@@ -3,8 +3,10 @@
 <out>/<song>_<arrangement>_<key>_t<timing revision>_<job>/
     karaoke.mp4         background + lyrics + the approved backing only
     hat_mau.mp4         the same pictures with the approved voiced mix (only if asked and there is one)
+    chu_trong_suot.mov  the lyrics and logo alone, transparent (ProRes 4444, no sound), for an editing program (if asked)
     lyrics.ass          the exact subtitles burnt in
     lyrics.lrc          by line, a lesser copy (no syllable lengths, no rests)
+    lyrics.srt          by line, subtitles (first syllable's start to last syllable's end)
     project.json        the snapshot the export was made from
     qc.json             data checks, drawn-text checks, the riskiest stretches
     render_manifest.json  inputs and their SHA-256, fonts, tools, commands, outputs and their checks, timings, peak memory
@@ -17,6 +19,7 @@ removed).
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import os
 import platform
@@ -33,6 +36,7 @@ from ..core.layout import FONTS, derive, load_template, template_dirs
 from ..core.validate import check, errors, riskiest, status
 from ..importers.assets import AssetError, verify
 from ..media.probe import ffmpeg_info, sha256_file
+from . import overlay
 from .video import Inputs, RenderError, loop_seam, measure_text, remux_with_audio, render_karaoke, verify_mp4
 
 
@@ -88,6 +92,25 @@ def write_lrc(p: dict) -> str:
     return "\n".join(rows) + "\n"
 
 
+def write_srt(p: dict) -> str:
+    """One subtitle per line, in the order they are sung, from its first syllable to the end of its last; two never overlap
+    (a line that another comes in on ends there). Lines with no time are left out."""
+    def at(ms: int) -> str:
+        s, ms = divmod(ms, 1000)
+        return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d},{ms:03d}"
+    cues = []
+    for line in p["lines"]:
+        a = [t["start_ms"] for t in line["tokens"] if t.get("start_ms") is not None]
+        z = [t["end_ms"] for t in line["tokens"] if t.get("end_ms") is not None]
+        if a:
+            cues.append([min(a), max(z, default=min(a) + 2000), " ".join(t["text"] for t in line["tokens"])])
+    cues.sort(key=lambda c: c[0])
+    for c, nxt in itertools.pairwise(cues):
+        c[1] = min(c[1], nxt[0])
+    cues = [c for c in cues if c[1] > c[0]]
+    return "".join(f"{i}\n{at(a)} --> {at(z)}\n{text}\n\n" for i, (a, z, text) in enumerate(cues, 1))
+
+
 def qc_report(p: dict, template: dict, job_dir: Path, *, official: bool, fonts_dir: Path | None = None) -> dict:
     layout = derive(p, template, fonts_dir)
     issues = check(p, official=official, template=template, layout=layout)
@@ -119,8 +142,9 @@ def _issue(level, code, where, msg, at=None):
 
 def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | None = None, with_guide: bool = False,
            template_name: str | None = None, official: bool = True, fonts_dir: Path | None = None, crf: int = 18,
-           preset: str = "veryfast", on_progress=None, should_stop=None, log=print, gate: str | None = None) -> dict:
-    """gate: the gate this output must pass (core.gates: xem_thu, giao, phat_hanh), checked when the job starts (a right
+           preset: str = "veryfast", on_progress=None, should_stop=None, log=print, gate: str | None = None,
+           with_overlay: bool = False) -> dict:
+    """with_overlay: also chu_trong_suot.mov (render.overlay). gate: the gate this output must pass (core.gates: xem_thu, giao, phat_hanh), checked when the job starts (a right
     that ran out while the job waited in a batch stops it). None: no gate asked; the gates are still written to the
     manifest."""
     from ..core.gates import GATES, evaluate
@@ -181,6 +205,10 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
             raise ExportError(f"thời lượng dự án {p['duration_ms']} ms khác nhạc đệm {a['duration_ms']} ms")
         if a.get("approved") is False:
             qc["issues"].append(_issue("warning", "asset", "backing", "nhạc đệm chưa được đánh dấu là bản đã duyệt").as_dict())
+        if with_overlay:
+            if not ffmpeg_info()["prores"]:
+                raise ExportError("FFmpeg ở máy này không có bộ mã hóa ProRes: không làm được bản chữ nền trong suốt")
+            overlay.check_room(tmp, p["duration_ms"])
         off = 0
         if with_guide:  # before the long render: a voice of another cut or take is refused at once
             sync = (p.get("sync") or {}).get("mix")
@@ -204,7 +232,8 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
         snap = copy.deepcopy(p)
         (tmp / "project.json").write_text(model.dumps(snap), encoding="utf-8")
         res = render_karaoke(snap, Inputs(backing, bg, logo), tmp / "karaoke.mp4", tmp, template, fonts_dir=fonts_dir,
-                             crf=crf, preset=preset, on_progress=prog(0.05, 0.75), should_stop=should_stop)
+                             crf=crf, preset=preset, on_progress=prog(0.05, 0.45 if with_overlay else 0.75),
+                             should_stop=should_stop)
         done("render_karaoke")
         if res.missing_glyphs:
             raise ExportError("libass báo thiếu chữ trong phông: " + ", ".join(res.missing_glyphs))
@@ -233,8 +262,20 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
                 raise ExportError("hat_mau.mp4 không đạt kiểm tra: " + "; ".join(v2["problems"]))
             outputs["hat_mau.mp4"] = {"checks": v2, "notice": "Bản HÁT MẪU: tiếng là bản có giọng đã duyệt"}
             commands["hat_mau.mp4"] = cmd
+        if with_overlay:
+            log("4c/5 dựng chu_trong_suot.mov (chữ và logo, nền trong suốt, không tiếng)…")
+            mov = overlay.render_overlay(p["duration_ms"], tmp / overlay.NAME, tmp, template, logo=logo,
+                                         on_progress=prog(0.55, 0.4), should_stop=should_stop)
+            done("render_overlay")
+            v3 = overlay.verify_overlay(tmp / overlay.NAME, p["duration_ms"], tmp / "karaoke.mp4", overlay.sample_times(snap))
+            done("verify_overlay")
+            if not v3["ok"]:
+                raise ExportError(f"{overlay.NAME} không đạt kiểm tra: " + "; ".join(v3["problems"]))
+            outputs[overlay.NAME] = {"checks": v3, "notice": "Chữ và logo trên nền trong suốt (alpha thẳng), không có tiếng"}
+            commands[overlay.NAME] = mov.command
         log("5/5 ghi báo cáo…")
         (tmp / "lyrics.lrc").write_text(write_lrc(snap), encoding="utf-8")
+        (tmp / "lyrics.srt").write_bytes(write_srt(snap).replace("\n", "\r\n").encode("utf-8"))
         (tmp / "qc.json").write_text(json.dumps(qc, ensure_ascii=False, indent=1), encoding="utf-8")
         for f in tmp.glob("*.ffmpeg.log"):
             f.replace(tmp / "log" / f.name)
@@ -248,7 +289,7 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
         for name in list(outputs):
             outputs[name]["sha256"] = sha256_file(tmp / name)
             outputs[name]["bytes"] = (tmp / name).stat().st_size
-        for name in ("lyrics.ass", "lyrics.lrc", "project.json", "qc.json"):
+        for name in ("lyrics.ass", "lyrics.lrc", "lyrics.srt", "project.json", "qc.json"):
             outputs[name] = {"sha256": sha256_file(tmp / name)}
         manifest = {
             "schema": 1, "kind": "bokin-karaoke-export", "job_id": job_id, "folder": final.name,

@@ -87,7 +87,8 @@ def video_chain(fit: str, logo: bool, logo_cfg: dict | None, clip: tuple[int, in
     if logo:
         cfg = logo_cfg or {"x": 0.05, "y": 0.05, "height": 90}
         g.append(f"[2:v]scale=-2:{int(cfg.get('height', 90))},format=rgba[lg]")
-        g.append(f"[bg][lg]overlay=x={int(W * cfg.get('x', 0.05))}:y={int(H * cfg.get('y', 0.05))}:format=auto[bl]")
+        # back to yuv420p before the lyrics: the logo leaves an RGB picture, on which a recent FFmpeg draws them dimmed
+        g.append(f"[bg][lg]overlay=x={int(W * cfg.get('x', 0.05))}:y={int(H * cfg.get('y', 0.05))}:format=auto,format=yuv420p[bl]")
         last = "bl"
     if clip:
         a, z = clip

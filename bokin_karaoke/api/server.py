@@ -27,10 +27,11 @@ from .. import __version__
 from ..core import model
 from ..core.edit import EditError, apply_ops
 from ..core.gates import evaluate as evaluate_gates
-from ..core.layout import derive, list_templates, load_template, template_dirs
+from ..core.layout import derive, list_templates, load_template, ordinary_colours, role_colours, template_dirs
 from ..core.review import queue as review_queue
 from ..core.review import summary as review_summary
 from ..core.store import Conflict, ProjectStore
+from ..core.text import ROLES
 from ..core.validate import check, listening_status, riskiest, status
 
 WEB = Path(__file__).resolve().parents[1] / "web"
@@ -230,7 +231,7 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
                 "warnings": sum(1 for i in issues if i.level == "warning"), "stack": st.stack_info(), "media": media,
                 "notes": notes or [], "template": tpl["id"], "status": status(p, issues),
                 "templates": list_templates(template_dirs(st.folder)), "review": q, "review_summary": review_summary(q),
-                "gates": gates}
+                "gates": gates, "role_colours": {r: (role_colours(tpl, r) or ordinary_colours(tpl))["sung"] for r in ROLES}}
 
     def body_key(body: dict) -> str:
         k = body.get("key")
@@ -555,11 +556,12 @@ def create_app(roots: list[Path], token: str, port: int) -> FastAPI:
         def run(job):
             r = export(st.folder, with_guide=bool(body.get("with_guide")), template_name=body.get("template"),
                        official=bool(body.get("official", True)), gate=body.get("gate") or None,
-                       on_progress=lambda f: job.update(progress=f),
+                       on_progress=lambda f: job.update(progress=f), with_overlay=bool(body.get("with_overlay")),
                        should_stop=lambda: job["stop"], log=lambda s: job["log"].append(s))
             folder = Path(r["folder"])
             outs = {n: f"/files/xuat/{folder.name}~{n}" for n in r["manifest"]["outputs"] if n.endswith(".mp4")}
-            return {"folder": str(folder), "name": folder.name, "qc": r["qc"], "seconds": r["manifest"]["seconds"],
+            also = [{"name": n, "bytes": (folder / n).stat().st_size} for n in r["manifest"]["outputs"] if n.endswith((".mov", ".srt"))]
+            return {"folder": str(folder), "name": folder.name, "also": also, "qc": r["qc"], "seconds": r["manifest"]["seconds"],
                     "outputs": outs}
         return {"job": jobs.start("export", key, run, store=st)}
 

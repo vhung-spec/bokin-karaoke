@@ -17,7 +17,10 @@
   python -m bokin_karaoke xem-thu <thư mục dự án> --canh-bao [3] [--co-giong]   các vùng đáng nghe nhất
   python -m bokin_karaoke neo-doan <thư mục dự án> L17T01 1:38.545 [--het-bai]  neo tiếng, phần sau của đoạn dời theo
   python -m bokin_karaoke duyet-nghe <thư mục dự án> --nguoi "Tên" [--chua-dat] [--ghi-chu "..."]
-  python -m bokin_karaoke xuat <thư mục dự án> [--hat-mau] [--mau ...] [--ra <thư mục>]
+  python -m bokin_karaoke xuat <thư mục dự án> [--hat-mau] [--mov-trong-suot] [--mau ...] [--ra <thư mục>]
+          --mov-trong-suot: thêm chu_trong_suot.mov (chữ và logo, nền trong suốt) để ghép trong Premiere, DaVinci
+  python -m bokin_karaoke vai <thư mục dự án> [--nam L01-L04,L09] [--nu L05-L08] [--cung L10-L12] [--don-ca ...]
+          ai hát dòng nào (màu chữ theo giọng); không ghi gì thêm: liệt kê các dòng và vai
   python -m bokin_karaoke dong-bo <thư mục dự án> <vai A> <vai B> [--cach wave|onset]
   python -m bokin_karaoke ban-duyet <thư mục bản duyệt>
   python -m bokin_karaoke mau-kenh <thư mục mẫu> <id> --dua-tren tv-blue-v1 [--ten ...] [--chu-thuong-hieu ...] ...
@@ -35,7 +38,7 @@
   python -m bokin_karaoke do-can <thư mục dự án> [--cach M1,duoi,whisper-base] [--du-doan M0=<dự án bấm tay>]
   python -m bokin_karaoke so-sanh <thư mục dự án> [--cach M1,duoi]   đoạn so sánh cho người nghe
   K5, dựng hàng loạt (hàng đợi trên đĩa, từng việc một, khôi phục sau khi tắt giữa chừng):
-  python -m bokin_karaoke lo them <thư mục lô> <dự án> [<dự án> ...] [--hat-mau] [--mau ...] [--ra ...]
+  python -m bokin_karaoke lo them <thư mục lô> <dự án> [<dự án> ...] [--hat-mau] [--mov-trong-suot] [--mau ...] [--ra ...]
   python -m bokin_karaoke lo chay <thư mục lô>          chạy hết hàng chờ; việc lỗi không chặn việc khác
   python -m bokin_karaoke lo xem <thư mục lô>
   python -m bokin_karaoke lo chay-lai <thư mục lô> [số việc ...]   mặc định: mọi việc lỗi
@@ -273,11 +276,12 @@ def cmd_neo_doan(a) -> int:
 
 def cmd_xuat(a) -> int:
     from .render.package import ExportError, export
+    from .render.video import RenderError
     try:
         r = export(Path(a.folder), out_root=a.ra and Path(a.ra), with_guide=a.hat_mau, template_name=a.mau,
                    official=not a.nhap, log=lambda s: print(s, file=sys.stderr),
-                   gate=GATE_ARG[a.cong] if a.cong else None)
-    except ExportError as e:
+                   gate=GATE_ARG[a.cong] if a.cong else None, with_overlay=a.mov_trong_suot)
+    except (ExportError, RenderError) as e:
         print(str(e), file=sys.stderr)
         return 2
     m = r["manifest"]
@@ -353,6 +357,48 @@ def cmd_sua(a) -> int:
     return 0
 
 
+def _line_ids(p: dict, spec: str) -> list[str]:
+    """"L01-L04,L09" to line IDs, in the song's order"""
+    order = [line["id"] for line in p["lines"]]
+    out = []
+    for part in (x.strip() for x in spec.split(",")):
+        a, _, b = part.partition("-")
+        a, b = a.strip(), b.strip() or a.strip()
+        bad = next((x for x in (a, b) if x not in order), None)
+        if bad is not None:
+            raise ValueError(f"không có dòng {bad!r} (có {order[0]} tới {order[-1]})")
+        if order.index(b) < order.index(a):
+            raise ValueError(f"{part}: dòng đầu đứng sau dòng cuối")
+        out += order[order.index(a):order.index(b) + 1]
+    return out
+
+
+def cmd_vai(a) -> int:
+    """Who sings which lines (their colours): set by ranges, one history step; with nothing to set, the list"""
+    from .core.edit import EditError
+    from .core.store import Conflict, ProjectStore
+    from .core.text import ROLES
+    st = ProjectStore(Path(a.folder))
+    p = st.load()
+    try:
+        ops = [{"op": "set_role", "ids": _line_ids(p, spec), "role": role}
+               for role, spec in (("male", a.nam), ("female", a.nu), ("both", a.cung), ("solo", a.don_ca)) if spec]
+        given = [i for op in ops for i in op["ids"]]
+        twice = next((i for i in given if given.count(i) > 1), None)
+        if twice:
+            raise ValueError(f"dòng {twice} được đặt hai vai")
+        notes = []
+        if ops:
+            p, notes = st.edit(p["revision"], ops, label="đặt vai hát")
+    except (EditError, Conflict, ValueError) as e:
+        print(f"không đặt được vai: {e}", file=sys.stderr)
+        return 2
+    _print({"revision": p["revision"], "timing_revision": p["timing_revision"], "notes": notes,
+            "lines": [f"{line['id']} [{ROLES[line.get('role', 'solo')]}] {' '.join(t['text'] for t in line['tokens'])}"
+                      for line in p["lines"]]})
+    return 0
+
+
 def cmd_bai_thu(a) -> int:
     from .testing.synth import make
     meta = make(Path(a.folder), seconds=a.giay, seed=a.hat_giong, variant=a.bai, spoken=a.noi)
@@ -379,7 +425,7 @@ def cmd_mau_kenh(a) -> int:
     if a.chu_nhac_dao is not None:
         t["interlude"] = {"text": a.chu_nhac_dao}
     colors = {k: v for k, v in (("sung", a.mau_da_hat), ("unsung", a.mau_chua_hat), ("outline", a.mau_vien),
-                                ("cue", a.mau_cham)) if v}
+                                ("cue", a.mau_cham), ("male", a.mau_nam), ("female", a.mau_nu), ("both", a.mau_cung)) if v}
     if colors:
         t["colors"] = colors
     try:
@@ -399,7 +445,8 @@ def cmd_mau_kenh(a) -> int:
         f.unlink()
         print(str(e), file=sys.stderr)
         return 2
-    png = template_still(tpl, d / f"xem-mau-{a.id}.png", background=Path(a.nen) if a.nen else None)
+    png = template_still(tpl, d / f"xem-mau-{a.id}.png", background=Path(a.nen) if a.nen else None,
+                         duet=bool({"male", "female", "both"} & set(colors)))
     _print({"template": str(f), "still": str(png), "based_on": a.dua_tren})
     return 0
 
@@ -410,7 +457,7 @@ def cmd_xem_mau(a) -> int:
     from .render.still import template_still
     dirs = [Path(a.thu_muc)] if a.thu_muc else []
     tpl = load_template(a.id, dirs)
-    png = template_still(tpl, Path(a.ra), background=Path(a.nen) if a.nen else None)
+    png = template_still(tpl, Path(a.ra), background=Path(a.nen) if a.nen else None, duet=a.song_ca)
     _print({"still": str(png)})
     return 0
 
@@ -885,6 +932,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("xuat")
     s.add_argument("folder")
     s.add_argument("--hat-mau", action="store_true")
+    s.add_argument("--mov-trong-suot", action="store_true",
+                   help="thêm chu_trong_suot.mov: chữ và logo trên nền trong suốt (ProRes 4444, không tiếng) cho phần mềm dựng phim")
     s.add_argument("--mau")
     s.add_argument("--ra")
     s.add_argument("--nhap", action="store_true", help="bản nháp: không chặn vì cảnh báo của bản chính thức")
@@ -925,6 +974,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("pred")
     s.add_argument("--tho", action="store_true", help="đọc JSON nguyên dạng, không chuyển phiên bản")
     s.set_defaults(fn=cmd_cham)
+    s = sub.add_parser("vai", help="song ca: dòng nào nam, nữ, cùng hát (màu chữ); không đổi mốc, không mất lời duyệt nghe")
+    s.add_argument("folder")
+    s.add_argument("--nam", help="các dòng, ví dụ L01-L04,L09")
+    s.add_argument("--nu")
+    s.add_argument("--cung", help="cùng hát")
+    s.add_argument("--don-ca", help="bỏ vai (màu thường)")
+    s.set_defaults(fn=cmd_vai)
     s = sub.add_parser("mau-kenh", help="tạo mẫu kênh từ một mẫu gốc (màu, chữ thương hiệu) và ảnh xem mẫu")
     s.add_argument("folder", help="thư mục mau/ (của dự án hoặc thư mục chứa các dự án của kênh)")
     s.add_argument("id")
@@ -937,9 +993,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--mau-chua-hat", help="#RRGGBB")
     s.add_argument("--mau-vien", help="#RRGGBB")
     s.add_argument("--mau-cham", help="#RRGGBB chấm báo vào")
+    s.add_argument("--mau-nam", help="#RRGGBB song ca: dòng nam đã hát (chữ chờ là màu nhạt của nó)")
+    s.add_argument("--mau-nu", help="#RRGGBB song ca: dòng nữ đã hát")
+    s.add_argument("--mau-cung", help="#RRGGBB song ca: dòng cùng hát đã hát")
     s.add_argument("--nen", help="ảnh nền cho ảnh xem mẫu")
     s.set_defaults(fn=cmd_mau_kenh)
     s = sub.add_parser("xem-mau", help="ảnh xem một mẫu")
+    s.add_argument("--song-ca", action="store_true", help="hai dòng mẫu là nam và nữ")
     s.add_argument("id")
     s.add_argument("ra")
     s.add_argument("--thu-muc")
@@ -1023,6 +1083,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("lenh", choices=("them", "chay", "xem", "chay-lai", "huy"))
     s.add_argument("args", nargs="*", help="thư mục lô, rồi thư mục dự án (them) hoặc số việc (chay-lai, huy)")
     s.add_argument("--hat-mau", action="store_true", help="them: xuất cả hat_mau.mp4")
+    s.add_argument("--mov-trong-suot", action="store_true", help="them: xuất cả chu_trong_suot.mov (chữ nền trong suốt)")
     s.add_argument("--mau", default=None, help="them: mẫu (mặc định: mẫu của dự án)")
     s.add_argument("--ra", default=None, help="them: thư mục đầu ra (mặc định: xuat/ của dự án)")
     s.add_argument("--cong", choices=tuple(GATE_ARG), default=None,

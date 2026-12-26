@@ -16,9 +16,13 @@ from .video import copy_fonts
 SAMPLE = "[Phiên khúc]\nChiều nay mưa xuống bến xưa\nCon thuyền nhỏ đợi người đưa qua sông\n"
 
 
-def sample_project(template_id: str) -> dict:
+def sample_project(template_id: str, duet: bool = False) -> dict:
     p = new_project("Tên bài mẫu", key_label="La thứ", template=template_id)
     p["lines"], p["sections"] = lines_from_lyrics(parse_lyrics(SAMPLE))
+    if duet:
+        for line, role in zip(p["lines"], ("male", "female")):
+            line["role"] = role
+        p["lines"][0]["hide_ms"] = 9000  # kept on while the second line is sung
     t = 3600
     for line in p["lines"]:
         for tok in line["tokens"]:
@@ -30,9 +34,11 @@ def sample_project(template_id: str) -> dict:
 
 
 def template_still(template: dict, out_png: Path, *, at_ms: int = 5300, background: Path | None = None,
-                   fonts_dir: Path | None = None) -> Path:
+                   fonts_dir: Path | None = None, duet: bool = False) -> Path:
     W, H = template["play_res"]
-    p = sample_project(template["id"])
+    p = sample_project(template["id"], duet)
+    if duet:
+        at_ms = 8300  # the first line sung, the second half way: both voices in one picture
     with tempfile.TemporaryDirectory(prefix="bokin-mau-") as td:
         d = Path(td)
         (d / "mau.ass").write_text(compile_ass(p, template, fonts_dir=fonts_dir), encoding="utf-8")
@@ -44,7 +50,10 @@ def template_still(template: dict, out_png: Path, *, at_ms: int = 5300, backgrou
             src = ["-f", "lavfi", "-i", f"color=c=0x1A2233:s={W}x{H}:r=30:d=12"]
             fit = ""
         cmd = [tool("ffmpeg"), "-nostdin", "-v", "error", "-y", *src, "-ss", f"{at_ms / 1000:.3f}",
-               "-vf", f"{fit}ass=filename=mau.ass:fontsdir=fonts:shaping=complex", "-frames:v", "1", "mau.png"]
+               # on YUV, as the video: on an RGB picture a recent FFmpeg draws the text dimmed
+               "-vf", (f"{fit}scale=out_color_matrix=bt709:out_range=tv,format=yuv444p,setparams=range=tv:colorspace=bt709,"
+                       "ass=filename=mau.ass:fontsdir=fonts:shaping=complex,"
+                       "scale=in_color_matrix=bt709:in_range=tv,format=rgb24"), "-frames:v", "1", "mau.png"]
         r = subprocess.run(cmd, cwd=d, capture_output=True, text=True)
         if r.returncode != 0 or not (d / "mau.png").is_file():
             raise MediaError("không vẽ được ảnh mẫu: " + r.stderr[-400:])

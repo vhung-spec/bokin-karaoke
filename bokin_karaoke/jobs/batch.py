@@ -172,7 +172,7 @@ class Batch:
     # -- changing
 
     def add(self, project: Path, *, with_guide: bool = False, template: str | None = None,
-            out_root: Path | None = None, gate: str | None = None) -> dict:
+            out_root: Path | None = None, gate: str | None = None, with_overlay: bool = False) -> dict:
         from ..core import model
         from ..core.layout import load_template, template_dirs
         from ..core.validate import check
@@ -186,6 +186,8 @@ class Batch:
         if gate is not None and gate not in GATES:
             raise BatchError(f"cổng không rõ {gate!r} (có: {', '.join(GATES)})")
         options = {"with_guide": bool(with_guide), "template": template, "out_root": str(out_root) if out_root else None}
+        if with_overlay:
+            options["with_overlay"] = True
         if gate:
             options["gate"] = gate  # checked again when the job runs (core.gates): a right can end while it waits
         same = json.dumps(options, sort_keys=True)
@@ -396,7 +398,8 @@ def run_job(folder: Path, job_id: int, attempt: int) -> int:
                                       "không dựng")
                 r = export(Path(j["project"]), out_root=Path(o["out_root"]) if o.get("out_root") else None,
                            job_id=f"{time.strftime('%Y%m%d-%H%M%S')}-lo{job_id}", with_guide=o.get("with_guide", False),
-                           template_name=o.get("template"), should_stop=should_stop, log=log, gate=o.get("gate"))
+                           template_name=o.get("template"), should_stop=should_stop, log=log, gate=o.get("gate"),
+                           with_overlay=o.get("with_overlay", False))
             except ExportError as e:
                 log(f"lỗi: {e}")
                 state = "cancelled" if should_stop() else "failed"
@@ -439,7 +442,8 @@ def cli(a) -> int:
             for x in rest:
                 try:
                     out.append(b.add(Path(x), with_guide=a.hat_mau, template=a.mau, out_root=Path(a.ra) if a.ra else None,
-                                     gate=GATE_ARG.get(a.cong) if getattr(a, "cong", None) else None))
+                                     gate=GATE_ARG.get(a.cong) if getattr(a, "cong", None) else None,
+                                     with_overlay=getattr(a, "mov_trong_suot", False)))
                 except BatchError as e:
                     out.append({"project": x, "error": str(e)})
             _print(out)
