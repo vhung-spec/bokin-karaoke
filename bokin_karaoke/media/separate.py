@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from .probe import MediaError, probe, tool
+from .stop import remove, stop_process
 
 WINDOW_S = 0.1
 SILENT_DB = -80.0  # what "the difference is silence" means (16-bit rounding is about -98 dBFS)
@@ -118,11 +119,7 @@ def voice_from_mix(mix: Path, backing: Path, out: Path) -> dict:
         return {"ok": True, "file": str(out), **numbers}
     finally:
         for p in (ra, rb):
-            if p.poll() is None:
-                p.kill()
-            p.wait()
-        if wr.poll() is None:
-            wr.kill()
-            wr.wait()
-        if not ok and tmp.exists():
-            tmp.unlink()
+            stop_process(p, at_once=True)
+        stop_process(wr, at_once=True)
+        if not ok:
+            remove(tmp)

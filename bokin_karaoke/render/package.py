@@ -36,6 +36,7 @@ from ..core.layout import FONTS, derive, load_template, template_dirs
 from ..core.validate import check, errors, riskiest, status
 from ..importers.assets import AssetError, verify
 from ..media.probe import ffmpeg_info, sha256_file
+from ..media.stop import remove
 from . import overlay
 from .video import Inputs, RenderError, loop_seam, measure_text, remux_with_audio, render_karaoke, verify_mp4
 
@@ -319,7 +320,8 @@ def export(project_dir: Path, *, out_root: Path | None = None, job_id: str | Non
             on_progress(1.0)
         return {"folder": str(final), "manifest": manifest, "qc": {k: qc[k] for k in ("ok", "errors", "warnings", "riskiest")}}
     except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if not remove(tmp):
+            log(f"chưa xóa được thư mục tạm {tmp}: còn chương trình đang mở tệp trong đó, xóa tay sau")
         raise
 
 
@@ -410,4 +412,4 @@ def preview(project_dir: Path, start_ms: int, end_ms: int, *, job_id: str | None
                 "timing_revision": p.get("timing_revision"), "start_ms": start_ms, "end_ms": end_ms, "checks": checks,
                 "seconds": res.seconds, "missing_glyphs": res.missing_glyphs}
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        remove(work)

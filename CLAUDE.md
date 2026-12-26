@@ -113,6 +113,8 @@
   byte như trước; `edit.op_set_role` không phải thao tác mốc: `timing_revision`, `line_hash` (luôn ghi `role: solo`), lời
   duyệt giữ nguyên, cả khi hoàn tác. Lệnh `vai`. Hai câu khác lời cùng lúc chưa làm được. Bài thử `tests/test_k9.py`
   (~2 phút), trang `tests/e2e_duet.js`.
+  0.7.1: `media/stop.py` (`stop_process`, `remove`): FFmpeg trên PATH của Windows có thể là chương trình mồi (Chocolatey);
+  dừng thì `taskkill /T` cả cây rồi xóa thư mục tạm, thử lại tới 10 giây. Mọi chỗ tắt FFmpeg phải qua đây.
 - `bokin_karaoke/jobs/batch.py` (K5): lô là thư mục (`lo.db` SQLite có `meta.schema`, `lo.log`, `log/viec-N-lan-M.log`,
   `khoa/`); một cửa sổ chạy mỗi lô (khóa `lo.lock`), mỗi việc một tiến trình (`python -m bokin_karaoke.jobs.batch _viec
   <lô> <số> <lần>`) giữ khóa riêng của việc: khôi phục đợi việc còn sống, xếp lại việc đã chết và xóa `.tmp-*-lo<số>`;

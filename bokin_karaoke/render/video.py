@@ -19,6 +19,7 @@ from pathlib import Path
 from ..core.ass import compile_ass, preview_label_event
 from ..core.layout import FONTS, derive
 from ..media.probe import MediaError, ffmpeg_info, probe, run, sha256_file, tool
+from ..media.stop import stop_process
 from ..media.sync import compare, windows_for
 
 W, H, FPS = 1920, 1080, 30
@@ -111,11 +112,7 @@ def _progress(proc: subprocess.Popen, total_ms: int, on_progress, should_stop) -
             if on_progress and total_ms:
                 on_progress(min(1.0, us / 1000 / total_ms))
         if should_stop and should_stop():
-            proc.terminate()
-            try:
-                proc.wait(10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            stop_process(proc)
             raise Cancelled("đã hủy")
 
 
@@ -130,10 +127,10 @@ def run_ffmpeg(cmd: list[str], cwd: Path, total_ms: int, on_progress=None, shoul
         _progress(proc, total_ms, on_progress, should_stop)
         proc.wait()
     except BaseException:
-        if proc.poll() is None:
-            proc.kill()
+        stop_process(proc, at_once=True)
         raise
     finally:
+        proc.stdout.close()
         errf.seek(0)
         log = errf.read().decode("utf-8", errors="replace")
         errf.close()

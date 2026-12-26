@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -19,6 +20,7 @@ from bokin_karaoke.core.review import line_state
 from bokin_karaoke.core.store import ProjectStore
 from bokin_karaoke.core.text import parse_lyrics, role_of
 from bokin_karaoke.core.validate import check, listening_status
+from bokin_karaoke.media import stop
 from bokin_karaoke.media.probe import tool
 from bokin_karaoke.render import overlay
 from bokin_karaoke.render.package import ExportError, export, write_srt
@@ -260,12 +262,21 @@ def test_a_logo_leaves_the_lyric_colours_alone(duet, tmp_path):
     assert 140 <= np.median(lit[..., 3]) <= 166 and np.median(lit[..., 0]) > 240 and np.median(lit[..., 1]) < 40, np.median(lit, (0, 1))
 
 
+def _ffmpeg_pids() -> set[str]:
+    if not stop.WINDOWS:
+        return set()
+    r = subprocess.run(["tasklist", "/FI", "IMAGENAME eq ffmpeg.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True,
+                       check=True)
+    return {x.split('","')[1] for x in r.stdout.splitlines() if x.lower().startswith('"ffmpeg')}
+
+
 def test_stopped_or_no_room_leaves_nothing(duet, tmp_path, monkeypatch):
-    seen = []
+    seen, before = [], _ffmpeg_pids()
     with pytest.raises(RenderError, match="hủy"):
         export(duet, out_root=tmp_path, with_overlay=True, log=seen.append, preset="ultrafast",
                should_stop=lambda: any("4c/5" in s for s in seen))
     assert any("4c/5" in s for s in seen) and not list(tmp_path.iterdir())
+    assert not _ffmpeg_pids() - before  # the real FFmpeg too, not only the launcher found on PATH
     monkeypatch.setattr(overlay, "BYTES_PER_S", 10**15)
     seen.clear()
     with pytest.raises(RenderError, match="ổ đĩa còn"):
@@ -274,6 +285,57 @@ def test_stopped_or_no_room_leaves_nothing(duet, tmp_path, monkeypatch):
     monkeypatch.setattr("bokin_karaoke.render.package.ffmpeg_info", lambda: {"prores": False})
     with pytest.raises(ExportError, match="ProRes"):
         export(duet, out_root=tmp_path, with_overlay=True, log=seen.append)
+
+
+LAUNCHER = """import subprocess, sys
+subprocess.run([sys.executable, "-c", "import sys, time; f = open(sys.argv[1], 'w'); print('go', flush=True); time.sleep(60)", sys.argv[1]])
+"""
+
+
+@pytest.mark.skipif(not stop.WINDOWS, reason="chương trình mồi kiểu Windows")
+def test_stopping_a_launcher_stops_the_program_it_started(tmp_path):
+    """FFmpeg from Chocolatey is a launcher: ending only it left the real one writing, and its folder could not be removed"""
+    work = tmp_path / "việc"
+    work.mkdir()
+    proc = subprocess.Popen([sys.executable, "-c", LAUNCHER, str(work / "đang ghi.mov")], stdout=subprocess.PIPE)
+    assert proc.stdout.readline().strip() == b"go"
+    stop.stop_process(proc)
+    proc.stdout.close()
+    assert proc.returncode is not None and stop.remove(work) and not work.exists()
+
+
+def test_stopping_on_windows_ends_the_whole_tree(tmp_path, monkeypatch):
+    """The Windows way, seen from any machine: taskkill with the tree, and proc itself if taskkill is not there"""
+    asked = []
+
+    def taskkill(cmd, **kw):
+        asked.append(cmd)
+        if len(asked) == 2:
+            raise FileNotFoundError(cmd[0])
+        proc.kill()
+    monkeypatch.setattr(stop, "WINDOWS", True)
+    monkeypatch.setattr(stop, "run", taskkill)
+    for _ in range(2):
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        stop.stop_process(proc)
+        assert proc.returncode is not None
+    assert asked[0] == ["taskkill", "/F", "/T", "/PID", asked[0][-1]] and len(asked) == 2
+    stop.stop_process(proc)  # already ended: nothing asked
+    assert len(asked) == 2
+    # a folder let go of a moment later is removed; one still held is said, not raised
+    d = tmp_path / "tạm"
+    d.mkdir()
+    real, calls = stop.shutil.rmtree, []
+
+    def held(path, **kw):
+        calls.append(path)
+        if len(calls) > 2:
+            real(path, **kw)
+    monkeypatch.setattr(stop.shutil, "rmtree", held)
+    assert stop.remove(d) and len(calls) == 3
+    d.mkdir()
+    monkeypatch.setattr(stop.shutil, "rmtree", lambda path, **kw: None)
+    assert not stop.remove(d, wait_s=0.3) and d.exists()
 
 
 def test_channel_template_with_duet_colours(tmp_path):

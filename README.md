@@ -13,7 +13,8 @@ ms; giữ bản cũ; sửa câu nào chỉ câu đó phải nghe lại), dò ph�
 kiểm; thiếu thì gõ tay 3 phách), ba cổng giao theo bảng quyền `quyen.csv`, thời gian từng công đoạn (`cong_doan.csv`).
 **K8** (0.6.1, phần làm trước khi có bài): đợt đo 3 bài thử + ít nhất 5 bài giữ riêng (lệnh `bo-thu`), chưa đo trên bài
 thật; 0.6.2: `bo-thu san-sang` (chỉ đọc) trả lời bộ bài đã đủ điều kiện thử trên máy đo chưa, theo từng mã bài. **K9**
-(0.7.0): chữ nền trong suốt (MOV) và phụ đề SRT cho Premiere, DaVinci; màu song ca nam / nữ / cùng hát. Xem
+(0.7.0): chữ nền trong suốt (MOV) và phụ đề SRT cho Premiere, DaVinci; màu song ca nam / nữ / cùng hát; 0.7.1: bấm Dừng trên
+Windows thì tắt hẳn FFmpeg và xóa thư mục tạm. Xem
 `docs/discovery.md` (K0) và mục "Đã kiểm" bên dưới.
 
 ## Màn biên tập (dùng hằng ngày)
